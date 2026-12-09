@@ -1,0 +1,571 @@
+// Bundled PostgreSQL and Valkey, run as child processes of the backend on AF_UNIX sockets only.
+//
+// Layout in the data directory:
+//   <dataDir>/pg/       PostgreSQL cluster (initdb on the first start, into pg.init-<pid>/ then renamed, so a crash
+//                       during initdb never leaves a half-made cluster behind)
+//   <dataDir>/valkey/   Valkey's working directory (append-only file in appendonlydir/)
+// Sockets: <socketDir>/.s.PGSQL.5432 (postgres -k <socketDir>, listen_addresses='') and <socketDir>/redis.sock
+// (valkey --port 0). Nothing listens on TCP.
+//
+// One data directory, one set of services. Desktop sessions may run several backends of one app at once (one per
+// window, or two sessions of the same user), and two postmasters must never share a cluster. So:
+//   - The backend that owns the services listens on an abstract Unix socket named after the data directory's real path
+//     (`\0dopame-services-<sha256>`). Binding it is the lock: the kernel lets only one process hold the name, and
+//     releases it the moment that process dies, SIGKILL included, so there is no stale lock file to clean up.
+//   - A backend that finds the name taken connects to it and reuses the owner's services: the owner answers with its
+//     socket paths once they are ready (a reuser arriving during startup waits for that). The reuser keeps the
+//     connection open; when it closes (the owner stopped or died) the reuser's `lost` promise resolves. The services
+//     cannot outlive their owner (the runtime ends a backend's whole process group and removes its socket directory),
+//     so a reuser whose services are lost should exit and let the runtime start it again: it then becomes the owner.
+//   - A reuser's stop() only drops its connection. The owner's stop() stops the services, even if reusers are still
+//     connected (they get `lost`).
+//   - A new owner first ends what a dead owner left behind: any process whose executable is postgres or valkey-server
+//     and whose working directory is this data directory's pg/ or valkey/ (both programs chdir there) gets SIGINT
+//     (postmaster: fast shutdown) or SIGTERM (valkey), then SIGKILL; then a postmaster.pid still present is stale and
+//     removed (it may name a pid that now belongs to an unrelated process, which postgres itself would refuse).
+//   Assumes all backends of one data directory share a network namespace (abstract sockets are per namespace).
+//
+// Stopping: SIGINT to postgres (SIGTERM would be a smart shutdown that waits for clients), SIGTERM to valkey (fsyncs
+// the append-only file and exits), in parallel; SIGKILL after stopTimeoutMs.
+//
+// Nothing here is app-specific: the database, its superuser and extensions come from the options.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+	chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, unlinkSync,
+} from 'node:fs';
+import { createConnection, createServer, type Server, type Socket } from 'node:net';
+import { basename, join } from 'node:path';
+
+export interface ServicesOptions {
+	dataDir: string;
+	socketDir: string;
+	pgBin: string; // directory with initdb and postgres
+	valkeyBin: string; // the valkey-server binary
+	pgUser?: string; // superuser initdb creates (trust auth on the socket only); default 'postgres'
+	pgDatabase?: string; // created if missing
+	pgExtensions?: string[]; // created in pgDatabase (else in 'postgres') if missing
+	log?: (line: string) => void;
+	startTimeoutMs?: number; // default 60 s (first start includes initdb)
+	stopTimeoutMs?: number; // before SIGKILL; default 2 s
+}
+
+export interface Services {
+	pgSocketDir: string;
+	pgPort: 5432;
+	redisSocket: string;
+	owner: boolean; // this backend started the services (else it reuses another backend's)
+	// Resolves with a reason when the services go away without stop(): a service exited (owner), or the owner backend
+	// stopped or died (reuser).
+	lost: Promise<string>;
+	stop(): Promise<void>;
+}
+
+export const PG_PORT = 5432 as const;
+const PG_SOCKET = `.s.PGSQL.${PG_PORT}`;
+const REDIS_SOCKET = 'redis.sock';
+const IDENT = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+function alive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === 'EPERM';
+	}
+}
+
+function signal(pid: number, sig: NodeJS.Signals) {
+	try {
+		process.kill(pid, sig);
+	} catch {
+		// already gone
+	}
+}
+
+// The lock's name: one per data directory (its real path, so two spellings of one directory share it).
+export function lockName(dataDir: string): string {
+	const hash = createHash('sha256').update(realpathSync(dataDir)).digest('hex').slice(0, 40);
+	return `\0dopame-services-${hash}`;
+}
+
+// ---- PostgreSQL wire protocol, just enough for trust auth over the socket and simple queries ----
+
+export interface PgError extends Error {
+	code?: string; // SQLSTATE, e.g. 57P03 "the database system is starting up"
+}
+
+// Runs the queries one after another in one session; resolves to each query's rows (text values).
+export function pgQuery(
+	socketDir: string, user: string, database: string, queries: string[], timeoutMs = 5000,
+): Promise<(string | null)[][][]> {
+	return new Promise((resolve, reject) => {
+		const socket = createConnection(join(socketDir, PG_SOCKET));
+		const results: (string | null)[][][] = [];
+		let rows: (string | null)[][] = [];
+		let next = 0;
+		let buffer = Buffer.alloc(0);
+		let done = false;
+		const finish = (error?: Error) => {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			if (error) {
+				socket.destroy();
+				reject(error);
+			} else {
+				socket.end(Buffer.from([0x58, 0, 0, 0, 4])); // Terminate
+				resolve(results);
+			}
+		};
+		const timer = setTimeout(() => finish(new Error(`postgres: no answer within ${timeoutMs} ms`)), timeoutMs);
+		socket.on('error', error => finish(error));
+		socket.on('close', () => finish(new Error('postgres closed the connection')));
+		socket.on('connect', () => {
+			const params = Buffer.from(`user\0${user}\0database\0${database}\0\0`);
+			const head = Buffer.alloc(8);
+			head.writeInt32BE(8 + params.length, 0);
+			head.writeInt32BE(196608, 4); // protocol 3.0
+			socket.write(Buffer.concat([head, params]));
+		});
+		socket.on('data', chunk => {
+			buffer = Buffer.concat([buffer, chunk]);
+			while (buffer.length >= 5) {
+				const length = buffer.readInt32BE(1);
+				if (buffer.length < 1 + length) break;
+				const type = String.fromCharCode(buffer[0]);
+				const body = buffer.subarray(5, 1 + length);
+				buffer = buffer.subarray(1 + length);
+				if (type === 'R' && body.readInt32BE(0) !== 0) {
+					finish(new Error(`postgres asks for authentication method ${body.readInt32BE(0)}; expected trust`));
+				} else if (type === 'E') {
+					const fields: Record<string, string> = {};
+					for (const part of body.toString().split('\0')) if (part) fields[part[0]] = part.slice(1);
+					finish(Object.assign(new Error(`postgres: ${fields.M ?? 'error'}`), { code: fields.C }) as PgError);
+				} else if (type === 'D') {
+					const row: (string | null)[] = [];
+					let at = 2;
+					for (let i = 0; i < body.readInt16BE(0); i++) {
+						const n = body.readInt32BE(at);
+						at += 4;
+						row.push(n < 0 ? null : body.subarray(at, at + n).toString());
+						if (n > 0) at += n;
+					}
+					rows.push(row);
+				} else if (type === 'Z') { // ReadyForQuery: after startup, and after each query
+					if (next > 0) results.push(rows);
+					rows = [];
+					if (next === queries.length) return finish();
+					const sql = Buffer.from(`${queries[next++]}\0`);
+					const head = Buffer.alloc(5);
+					head[0] = 0x51; // Query
+					head.writeInt32BE(4 + sql.length, 1);
+					socket.write(Buffer.concat([head, sql]));
+				}
+			}
+		});
+	});
+}
+
+// ---- Valkey: one inline command, first reply line ----
+
+export function valkeyCommand(socketPath: string, command: string, timeoutMs = 5000): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const socket = createConnection(socketPath);
+		let text = '';
+		const timer = setTimeout(() => {
+			socket.destroy();
+			reject(new Error(`valkey: no answer within ${timeoutMs} ms`));
+		}, timeoutMs);
+		socket.on('connect', () => socket.write(`${command}\r\n`));
+		socket.on('data', chunk => {
+			text += chunk.toString();
+			const end = text.indexOf('\r\n');
+			if (end < 0) return;
+			clearTimeout(timer);
+			socket.destroy();
+			resolve(text.slice(0, end));
+		});
+		socket.on('error', error => {
+			clearTimeout(timer);
+			reject(error);
+		});
+	});
+}
+
+// ---- processes ----
+
+interface Child {
+	name: string;
+	process: ChildProcess;
+	exited: Promise<string>; // "code N" / "signal X"
+	running: boolean;
+}
+
+function startChild(name: string, file: string, args: string[], log: (line: string) => void): Child {
+	const child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+	const entry: Child = { name, process: child, running: true, exited: Promise.resolve('') };
+	for (const stream of [child.stdout, child.stderr]) {
+		let rest = '';
+		stream?.setEncoding('utf8');
+		stream?.on('data', (text: string) => {
+			const lines = (rest + text).split('\n');
+			rest = lines.pop() ?? '';
+			for (const line of lines) if (line.trim()) log(`[${name}] ${line}`);
+		});
+		stream?.on('end', () => {
+			if (rest.trim()) log(`[${name}] ${rest}`);
+		});
+	}
+	entry.exited = new Promise(resolve => {
+		const done = (how: string) => {
+			if (!entry.running) return;
+			entry.running = false;
+			resolve(how);
+		};
+		child.on('exit', (code, sig) => done(sig ? `signal ${sig}` : `code ${code}`));
+		child.on('error', error => done(`error ${error.message}`));
+	});
+	return entry;
+}
+
+// Stops the children: each gets its own stop signal, SIGKILL after timeoutMs.
+async function stopChildren(children: { child: Child; sig: NodeJS.Signals }[], timeoutMs: number) {
+	const running = children.filter(({ child }) => child.running);
+	for (const { child, sig } of running) child.process.kill(sig);
+	const all = Promise.all(running.map(({ child }) => child.exited));
+	if (await Promise.race([all.then(() => true), sleep(timeoutMs).then(() => false)])) return;
+	for (const { child } of running) if (child.running) child.process.kill('SIGKILL');
+	await Promise.race([all, sleep(1000)]);
+}
+
+// Processes of `exe` whose working directory is `dir`.
+export function processesIn(dir: string, exe: string): number[] {
+	let real: string;
+	try {
+		real = realpathSync(dir);
+	} catch {
+		return [];
+	}
+	const found: number[] = [];
+	for (const name of readdirSync('/proc')) {
+		if (!/^\d+$/.test(name) || Number(name) === process.pid) continue;
+		try {
+			if (basename(readlinkSync(`/proc/${name}/exe`)).replace(/ \(deleted\)$/, '') !== exe) continue;
+			if (readlinkSync(`/proc/${name}/cwd`) === real) found.push(Number(name));
+		} catch {
+			// gone, or not ours to inspect
+		}
+	}
+	return found;
+}
+
+async function waitGone(pids: number[], timeoutMs: number): Promise<number[]> {
+	const deadline = Date.now() + timeoutMs;
+	let left = pids.filter(alive);
+	while (left.length && Date.now() < deadline) {
+		await sleep(50);
+		left = left.filter(alive);
+	}
+	return left;
+}
+
+// Ends what a dead owner left running on this data directory, and removes a stale postmaster.pid.
+async function endOrphans(pgDir: string, valkeyDir: string, log: (line: string) => void) {
+	const postgres = processesIn(pgDir, 'postgres');
+	const valkey = processesIn(valkeyDir, 'valkey-server');
+	if (postgres.length || valkey.length) {
+		log(`[services] ending processes left by an earlier backend: postgres ${postgres.join(',') || '-'}, valkey ${valkey.join(',') || '-'}`);
+		let postmaster = 0;
+		try {
+			postmaster = Number(readFileSync(join(pgDir, 'postmaster.pid'), 'utf8').split('\n')[0]);
+		} catch {
+			// no pid file
+		}
+		// Fast shutdown through the postmaster ends its children too; without one, the children are ended directly.
+		if (postgres.includes(postmaster)) signal(postmaster, 'SIGINT');
+		else for (const pid of postgres) signal(pid, 'SIGTERM');
+		for (const pid of valkey) signal(pid, 'SIGTERM');
+		const left = await waitGone([...postgres, ...valkey], 5000);
+		for (const pid of left) signal(pid, 'SIGKILL');
+		const stuck = await waitGone(left, 2000);
+		if (stuck.length) throw new Error(`[services] processes ${stuck.join(',')} on ${pgDir} / ${valkeyDir} do not exit`);
+	}
+	// No postgres of ours runs now (and we hold the lock), so a postmaster.pid left behind is stale.
+	if (existsSync(join(pgDir, 'postmaster.pid'))) {
+		log('[services] removing a stale postmaster.pid');
+		unlinkSync(join(pgDir, 'postmaster.pid'));
+	}
+}
+
+function run(file: string, args: string[]): Promise<{ code: number | null; output: string }> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+		let output = '';
+		child.stdout?.on('data', d => output += d);
+		child.stderr?.on('data', d => output += d);
+		child.on('error', reject);
+		child.on('close', code => resolve({ code, output }));
+	});
+}
+
+async function initCluster(pgBin: string, pgDir: string, user: string, log: (line: string) => void) {
+	if (existsSync(join(pgDir, 'PG_VERSION'))) return;
+	if (existsSync(pgDir)) {
+		if (readdirSync(pgDir).length) throw new Error(`${pgDir} exists but holds no PostgreSQL cluster (no PG_VERSION)`);
+		rmSync(pgDir, { recursive: true });
+	}
+	const tmp = `${pgDir}.init-${process.pid}`;
+	rmSync(tmp, { recursive: true, force: true });
+	log(`[services] initdb ${pgDir}`);
+	const { code, output } = await run(join(pgBin, 'initdb'), [
+		'-D', tmp, '-U', user, '--auth=trust', '-E', 'UTF8', '--locale=C', '--no-instructions',
+	]);
+	if (code !== 0) {
+		rmSync(tmp, { recursive: true, force: true });
+		throw new Error(`initdb failed (exit ${code}):\n${output}`);
+	}
+	renameSync(tmp, pgDir);
+}
+
+// Retries `attempt` until it succeeds, the child exits, or the deadline passes.
+async function until<T>(what: string, child: Child, deadline: number, attempt: () => Promise<T>): Promise<T> {
+	let last: unknown;
+	while (Date.now() < deadline) {
+		if (!child.running) throw new Error(`${child.name} exited (${await child.exited}) before ${what}`);
+		try {
+			return await attempt();
+		} catch (error) {
+			last = error;
+		}
+		await sleep(50);
+	}
+	throw new Error(`${child.name}: not ${what} in time: ${last instanceof Error ? last.message : String(last)}`);
+}
+
+const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+// ---- the lock ----
+
+type Answer = { state: 'ready'; pgSocketDir: string; redisSocket: string; pid: number } | { state: 'stopping' | 'failed'; error?: string };
+
+function listen(name: string): Promise<Server | null> {
+	return new Promise((resolve, reject) => {
+		const server = createServer();
+		server.once('error', error => {
+			if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') resolve(null);
+			else reject(error);
+		});
+		server.listen(name, () => {
+			server.unref();
+			resolve(server);
+		});
+	});
+}
+
+// Connects to the owner and waits for its first answer. The connection is returned open for a 'ready' answer.
+function ask(name: string, timeoutMs: number): Promise<{ answer: Answer | null; socket: Socket }> {
+	return new Promise(resolve => {
+		const socket = createConnection(name);
+		let text = '';
+		let settled = false;
+		const settle = (answer: Answer | null) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			if (!answer || answer.state !== 'ready') socket.destroy();
+			resolve({ answer, socket });
+		};
+		const timer = setTimeout(() => settle(null), timeoutMs);
+		socket.on('data', chunk => {
+			text += chunk.toString();
+			const end = text.indexOf('\n');
+			if (end < 0) return;
+			try {
+				settle(JSON.parse(text.slice(0, end)));
+			} catch {
+				settle(null);
+			}
+		});
+		socket.on('error', () => settle(null));
+		socket.on('close', () => settle(null));
+	});
+}
+
+// ---- start ----
+
+export async function startServices(opts: ServicesOptions): Promise<Services> {
+	const log = opts.log ?? (line => console.error(line));
+	const user = opts.pgUser ?? 'postgres';
+	const database = opts.pgDatabase;
+	const extensions = opts.pgExtensions ?? [];
+	for (const name of [user, ...(database ? [database] : []), ...extensions]) {
+		if (!IDENT.test(name)) throw new Error(`[services] not a plain SQL identifier: ${JSON.stringify(name)}`);
+	}
+	const deadline = Date.now() + (opts.startTimeoutMs ?? 60_000);
+	mkdirSync(opts.dataDir, { recursive: true });
+	const name = lockName(opts.dataDir);
+
+	while (true) {
+		const server = await listen(name);
+		if (server) return own(server, opts, log, user, database, extensions, deadline);
+		// Another backend owns the services: wait for its answer (it may still be starting them).
+		const { answer, socket } = await ask(name, Math.max(0, deadline - Date.now()));
+		if (answer?.state === 'ready') {
+			try {
+				await pgQuery(answer.pgSocketDir, user, 'postgres', ['SELECT 1'], 2000);
+				const pong = await valkeyCommand(answer.redisSocket, 'PING', 2000);
+				if (pong !== '+PONG') throw new Error(`valkey answered ${pong}`);
+			} catch (error) {
+				socket.destroy();
+				throw new Error(`[services] the services of backend ${answer.pid} do not answer: ${(error as Error).message}`);
+			}
+			log(`[services] reusing the services of backend ${answer.pid} (${answer.pgSocketDir}, ${answer.redisSocket})`);
+			return reuse(answer, socket);
+		}
+		if (Date.now() >= deadline) {
+			throw new Error(`[services] another backend holds ${opts.dataDir} and its services did not become ready${answer && 'error' in answer && answer.error ? `: ${answer.error}` : ''}`);
+		}
+		await sleep(100); // the owner is stopping or failed: try again, possibly as the owner
+	}
+}
+
+function reuse(answer: Extract<Answer, { state: 'ready' }>, socket: Socket): Services {
+	let stopped = false;
+	socket.unref();
+	const lost = new Promise<string>(resolve => {
+		socket.on('close', () => {
+			if (!stopped) resolve(`the backend that runs the services (${answer.pid}) stopped`);
+		});
+		socket.on('error', () => {});
+	});
+	return {
+		pgSocketDir: answer.pgSocketDir,
+		pgPort: PG_PORT,
+		redisSocket: answer.redisSocket,
+		owner: false,
+		lost,
+		stop: async () => {
+			stopped = true;
+			socket.destroy();
+		},
+	};
+}
+
+async function own(
+	server: Server, opts: ServicesOptions, log: (line: string) => void, user: string, database: string | undefined,
+	extensions: string[], deadline: number,
+): Promise<Services> {
+	const pgDir = join(opts.dataDir, 'pg');
+	const valkeyDir = join(opts.dataDir, 'valkey');
+	const redisSocket = join(opts.socketDir, REDIS_SOCKET);
+	let answer: Answer | null = null;
+	const clients = new Set<Socket>();
+	const tell = (socket: Socket) => {
+		if (answer) socket.write(`${JSON.stringify(answer)}\n`);
+		if (answer && answer.state !== 'ready') socket.end();
+	};
+	server.on('connection', socket => {
+		socket.unref();
+		socket.on('error', () => {});
+		socket.on('close', () => clients.delete(socket));
+		clients.add(socket);
+		tell(socket);
+	});
+	const announce = (a: Answer) => {
+		answer = a;
+		for (const socket of clients) tell(socket);
+	};
+
+	let postgres: Child | undefined;
+	let valkey: Child | undefined;
+	let stopping = false;
+	try {
+		if (process.getuid?.() === 0) throw new Error('PostgreSQL does not run as root');
+		mkdirSync(opts.socketDir, { recursive: true, mode: 0o700 });
+		mkdirSync(valkeyDir, { recursive: true, mode: 0o700 });
+		await endOrphans(pgDir, valkeyDir, log);
+		await initCluster(opts.pgBin, pgDir, user, log);
+		chmodSync(pgDir, 0o700);
+
+		// A postmaster SIGKILLed on its own can leave children that still hold its shared memory for a moment; postgres
+		// then refuses to start, so a start that ends at once is tried again.
+		for (let attempt = 1; ; attempt++) {
+			postgres = startChild('postgres', join(opts.pgBin, 'postgres'), [
+				'-D', pgDir, '-k', opts.socketDir, '-c', 'listen_addresses=', '-c', 'unix_socket_permissions=0700',
+			], log);
+			try {
+				await until('accepting connections', postgres, deadline, () => pgQuery(opts.socketDir, user, 'postgres', ['SELECT 1'], 2000));
+				break;
+			} catch (error) {
+				if (postgres.running || attempt >= 3 || Date.now() >= deadline) throw error;
+				log(`[services] ${(error as Error).message}; trying again`);
+				await endOrphans(pgDir, valkeyDir, log);
+				await sleep(500);
+			}
+		}
+		const pg = postgres;
+		const queries = [];
+		if (database) {
+			const [rows] = await pgQuery(opts.socketDir, user, 'postgres', [`SELECT 1 FROM pg_database WHERE datname = ${quote(database)}`]);
+			if (!rows.length) {
+				log(`[services] creating database ${database}`);
+				queries.push(`CREATE DATABASE "${database}"`);
+			}
+		}
+		if (queries.length) await pgQuery(opts.socketDir, user, 'postgres', queries, 30_000);
+		if (extensions.length) {
+			await pgQuery(opts.socketDir, user, database ?? 'postgres',
+				extensions.map(e => `CREATE EXTENSION IF NOT EXISTS "${e}"`), 30_000);
+		}
+
+		valkey = startChild('valkey', opts.valkeyBin, [
+			'--port', '0', '--unixsocket', redisSocket, '--unixsocketperm', '700', '--dir', valkeyDir,
+			'--appendonly', 'yes', '--save', '', '--daemonize', 'no',
+		], log);
+		const vk = valkey;
+		await until('answering PING', vk, deadline, async () => {
+			const pong = await valkeyCommand(redisSocket, 'PING', 2000);
+			if (pong !== '+PONG') throw new Error(`valkey answered ${pong}`); // -LOADING while it reads the AOF
+		});
+
+		const lost = new Promise<string>(resolve => {
+			for (const child of [pg, vk]) {
+				child.exited.then(how => {
+					if (!stopping) {
+						log(`[services] ${child.name} exited unexpectedly (${how})`);
+						resolve(`${child.name} exited (${how})`);
+					}
+				});
+			}
+		});
+		announce({ state: 'ready', pgSocketDir: opts.socketDir, redisSocket, pid: process.pid });
+		log(`[services] postgres and valkey ready (${opts.socketDir})`);
+
+		let stopped: Promise<void> | undefined;
+		return {
+			pgSocketDir: opts.socketDir,
+			pgPort: PG_PORT,
+			redisSocket,
+			owner: true,
+			lost,
+			stop: () => stopped ??= (async () => {
+				stopping = true;
+				announce({ state: 'stopping' });
+				for (const socket of clients) socket.destroy();
+				await stopChildren([{ child: vk, sig: 'SIGTERM' }, { child: pg, sig: 'SIGINT' }], opts.stopTimeoutMs ?? 2000);
+				server.close();
+				log('[services] stopped');
+			})(),
+		};
+	} catch (error) {
+		stopping = true;
+		announce({ state: 'failed', error: (error as Error).message });
+		const started = [valkey && { child: valkey, sig: 'SIGTERM' as const }, postgres && { child: postgres, sig: 'SIGINT' as const }];
+		await stopChildren(started.filter(x => !!x), 2000);
+		server.close();
+		throw error;
+	}
+}

@@ -155,7 +155,7 @@ bun install --frozen-lockfile   # 第一次会构建原项目，见「安装与�
 bun test                        # 适配层和构建的单元测试（会真的启动随包的 PostgreSQL / Valkey，用临时目录）
 scripts/patches.sh check        # 补丁都已打上 / 能按顺序打上
 acdev test e2e/                 # 核心功能的端到端测试，约 4.5～5 分钟
-scripts/quality-check.sh        # 稳定性检查，约 13 分钟（见下）
+scripts/quality-check.sh        # 稳定性检查，约 13～17 分钟（见下）
 ```
 
 每个端到端测试自己启动应用（带一个空桌面，存储放在测试的临时目录），所以能开第二个窗口，也能整个关掉再打开；原因写在

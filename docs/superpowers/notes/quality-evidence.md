@@ -1,7 +1,8 @@
-# Quality evidence: the 「优秀」 checks (Task 6)
+# Quality evidence: the 「优秀」 checks (Task 6, refreshed in the final fix wave)
 
 Run on 2026-12-09, Kali Linux x86_64 (glibc host, 8 cores, another app's test sessions running at the same time, load
-8–10), acdev 1.2.3 (page runtime `acde/1.1.1`), Bun 1.4.5. Package and app code at `8b16b45`, tests at `2c9ac27`. Dopame OS guest: not run (see the end).
+7–9), acdev 1.2.3 (page runtime `acde/1.1.1`), Bun 1.4.5. Package, app code and tests at `2dbb338` (final fix wave:
+patches 0016 and 0017, per-phase startup deadline). Dopame OS guest: not run (see the end).
 
 | Criterion | Checked by | Result |
 |---|---|---|
@@ -13,80 +14,94 @@ Run on 2026-12-09, Kali Linux x86_64 (glibc host, 8 cores, another app's test se
 
 ## scripts/quality-check.sh
 
-Final run (about 13 minutes), verbatim (long lines cut at 200 characters, the scratch path shortened):
+Final run at `2dbb338` (about 17 minutes, with `MISSKEY_INSTALLED_XDG` set to an `acdev install` of this commit), verbatim
+(long lines cut at 200 characters, the scratch path shortened):
 
 ```
-quality-check: logs, data and screenshots in <scratch>/mk6-qc5
-PASS  pass 1: acdev test: 5 tests in 1 file: 5 passed, 0 failed (289 s)
-PASS  pass 1: no unhandled/uncaught/Error:/ERROR: line in the backend logs of 6 app sessions
-PASS  pass 1: no page error in the logs of 6 app sessions
+quality-check: logs, data and screenshots in <scratch>/qc
+PASS  pass 1: acdev test: 5 tests in 1 file: 5 passed, 0 failed (224 s)
+PASS  pass 1: 6 app session logs, each with "[misskey#backend] started"
+PASS  pass 1: no unhandled/uncaught/Error:/ERROR: line in the backend logs
+PASS  pass 1: no page error
 PASS  pass 1: initdb ran 2 time(s) (the new data directory of 'first account becomes admin', and the shared one)
 PASS  pass 1: no PostgreSQL/Valkey process of the e2e data directories left
-PASS  pass 2: acdev test: 5 tests in 1 file: 5 passed, 0 failed (269 s)
-PASS  pass 2: no unhandled/uncaught/Error:/ERROR: line in the backend logs of 6 app sessions
-PASS  pass 2: no page error in the logs of 6 app sessions
+PASS  pass 2: acdev test: 5 tests in 1 file: 5 passed, 0 failed (215 s)
+PASS  pass 2: 6 app session logs, each with "[misskey#backend] started"
+PASS  pass 2: no unhandled/uncaught/Error:/ERROR: line in the backend logs
+PASS  pass 2: no page error
 PASS  pass 2: initdb ran 1 time(s) (the new data directory of 'first account becomes admin'; the shared one was reused)
 PASS  pass 2: no PostgreSQL/Valkey process of the e2e data directories left
-PASS  stability: acdev test: 2 tests in 1 file: 2 passed, 0 failed (185 s)
-      changed: note "Kept across a quit g45r34oz" with quit-g45r34oz.png, reaction 👍, follow @eg45r34ozq, name "Quality g45r34oz"
+PASS  stability: acdev test: 2 tests in 1 file: 2 passed, 0 failed (139 s)
+      changed: note "Kept across a quit g6mn9slr" with quit-g6mn9slr.png, reaction 👍, follow @eg6mn9slrq, name "Quality g6mn9slr"
       after the full quit: no postgres or valkey process of the data directory
-      PostgreSQL on reopen: database system was shut down at 2026-12-09 20:38:57 CST
+      PostgreSQL on reopen: database system was shut down at 2026-12-09 21:47:51 CST
       after a full quit and reopen: still signed in; note, image, reaction, follow and name are there
       screenshot data-after-reopen.png
       closed the last window: closed w1 (the windows changed)
       backend after the last window closed (no postgres/valkey of the data directory left):
-          11443.384 I acde-child-out acde::host::child: [misskey#backend] [misskey] SIGTERM: shutting down
-          11521.271 I acde-child-out acde::host::child: [misskey#backend] [postgres] 2026-12-09 20:39:25.921 CST [438790] LOG:  background worker "logical replication launcher" (PID 438807) exited ...
-          11521.514 I acde-child-out acde::host::child: [misskey#backend] [postgres] 2026-12-09 20:39:25.921 CST [438801] LOG:  shutting down
-          11539.323 I acde-child-out acde::host::child: [misskey#backend] [postgres] 2026-12-09 20:39:25.931 CST [438790] LOG:  database system is shut down
-          11589.756 I acde-child-out acde::host::child: [misskey#backend] [services] stopped
-          11589.796 I acde-child-out acde::host::child: [misskey#backend] [misskey] shut down cleanly
+          9151.242 I acde-child-out acde::host::child: [misskey#backend] [misskey] SIGTERM: shutting down
+          9164.371 I acde-child-out acde::host::child: [misskey#backend] [postgres] 2026-12-09 21:48:12.013 CST [628692] LOG:  background worker "logical replication launcher" (PID 628701) exited with
+          9167.489 I acde-child-out acde::host::child: [misskey#backend] [postgres] 2026-12-09 21:48:12.017 CST [628696] LOG:  shutting down
+          9175.759 I acde-child-out acde::host::child: [misskey#backend] [postgres] 2026-12-09 21:48:12.026 CST [628692] LOG:  database system is shut down
+          9175.775 I acde-child-out acde::host::child: [misskey#backend] [services] stopped
+          9175.776 I acde-child-out acde::host::child: [misskey#backend] [misskey] shut down cleanly
       reopened after closing the last window: signed in, the note shown (backend starts: 2)
-      backend pid 440672; its services:
-      after SIGKILL of 440672: 10 postgres/valkey processes of the data directory left running
+      backend pid 629807; its services:
+      after SIGKILL of 629807: 10 postgres/valkey processes of the data directory left running
       after the session ended: 10 postgres/valkey processes of the data directory still running
-      PostgreSQL on the next start: database system was shut down at 2026-12-09 20:40:46 CST
+      PostgreSQL on the next start: database system was shut down at 2026-12-09 21:49:11 CST
       next start recovered:
-          833.290 I acde-child-out acde::host::child: [misskey#backend] [services] ending processes left by an earlier backend: postgres 440730,440735,440736,440737,440738,440739,440742,440743,4407...
+          659.736 I acde-child-out acde::host::child: [misskey#backend] [services] ending processes left by an earlier backend: postgres 629863,629864,629865,629866,629867,629868,629872,629873,629874,
       the note from before the SIGKILL is there, and a new one can be posted
       screenshot after-sigkill.png
       after the final quit: no postgres or valkey process of the data directory
+PASS  stability: 4 app session logs, each with "[misskey#backend] started"
 PASS  stability: no unhandled/uncaught/Error:/ERROR: line in the backend logs
 PASS  stability: no page error
 PASS  stability: no PostgreSQL/Valkey process of its data directories left
 PASS  installed: acdev test: 1 test in 1 file: 1 passed, 0 failed
-      backend: /home/kali/.bun/bin/bun --preload <scratch>/mk6-inst/xdg/acde/packages/misskey/backend/src/acde-listen.js <scratch>/...
+      backend: /home/kali/.bun/bin/bun --preload <scratch>/inst/xdg/acde/packages/misskey/backend/src/acde-listen.js <scratch>/inst/xdg/acde/packages/misskey/backend/src/server.js
       setup page shown, administrator created
-      posted "From the installed package g49q8ces" with an image (shown)
+      posted "From the installed package g6pnehyv" with an image (shown)
       after the quit: no postgres or valkey process of the data directory
       after quit and reopen: signed in, the note and its image are there
+PASS  installed: 2 app session logs, each with "[misskey#backend] started"
+PASS  installed: no unhandled/uncaught/Error:/ERROR: line in the backend logs
+PASS  installed: no page error
 quality-check: PASS
 ```
 
+The run before it, at `00c1990`, failed once in `quality/stability.e2e.ts`: after Follow and OK the button stayed on
+"Processing..." for more than 15 s although the follow had succeeded ("Follow request accepted" in the notifications).
+Cause: an upstream race in `MkFollowButton` (the main stream's `follow` event arrived before the HTTP response, which
+then set the pending flag again); fixed in patch 0017, then the whole check was run again (above).
+
 ## Fresh clone, build, install
 
-`scripts/test-build.sh` on the clone of `8b16b45` (every check PASS; cold `bun install` 149 s, second run 0 s,
-`acdev build` 11 s). The new `vendor/public` checks:
+`scripts/test-build.sh` on a clone of `00c1990` (every check PASS; cold `bun install` 140 s, second run 0 s,
+`acdev build` 8.6 s; the clone was deleted afterwards):
 
 ```
-PASS  (k) vendor/public/vite: 2183 files, as upstream/built/_frontend_vite_
-PASS  (k) vendor/public/embed_vite: 35 files, as upstream/built/_frontend_embed_vite_
-PASS  (k) the boot loader's entry vendor/public/vite/scripts/oktbJYg4V-DxzsX_GW.js exists
-PASS  (k) package web/: 2218 files (vendor/public: 2218)
+PASS  (d) backend chunks and migrations load: loaded 416, failed 0
+PASS  (k1) vendor/public/vite: 2183 files, as upstream/built/_frontend_vite_
+PASS  (k1) vendor/public/embed_vite: 35 files, as upstream/built/_frontend_embed_vite_
+PASS  (j) acdev build: acdev: built app misskey into .acde (8.6 s)
+PASS  (k3) package web/: 2218 files (vendor/public: 2218)
 test-build: PASS
 ```
 
-Then, in that clone, `XDG_DATA_HOME=<scratch>/mk6-inst/xdg acdev install` (package 202 MB), and
-`quality/installed.e2e.ts` against it (the "installed" lines above): setup page, administrator, note with an image,
-quit, reopen, still there; no PostgreSQL/Valkey left after either quit. The clone was deleted afterwards.
+`acdev install` of that clone into its own `XDG_DATA_HOME` shipped
+`backend/node_modules/@embedded-postgres/linux-x64/LICENSE.md`. `2dbb338` only adds patch 0017 (one frontend line);
+the quality run's "installed" lines are from an `acdev install` of `2dbb338` from the working tree.
 
-Screenshots (`quality-evidence/`): `starting-page.png` (a new data directory's first second), `data-after-reopen.png`
+Screenshots (`quality-evidence/`, all from the final fix wave): `starting-page.png` (a new data directory, during the
+migrations phase), `data-after-reopen.png`
 (note, image and 👍 after a full quit; the follow and the display name "Quality …" too), `after-sigkill.png` (the
 next start after the SIGKILL), `installed-reopened.png` (the installed package after quit and reopen).
 
 ## The tests
 
-`e2e/` (run by `acdev test e2e/`, about 4 minutes):
+`e2e/` (run by `acdev test e2e/`, about 4.5–5 minutes; 215–224 s in the final run):
 
 - `first account becomes admin`: a new data directory every time. Misskey's setup page (`meta.requireSetup` true),
   the administrator made through it and the setup wizard (instance name), the account is `isAdmin`, Control Panel >

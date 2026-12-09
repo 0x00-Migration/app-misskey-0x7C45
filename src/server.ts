@@ -11,6 +11,7 @@ import { importAtRuntime, runMigrations } from './backend/migrate';
 import { dataDir, pgBinDir, upstreamRoot, valkeyBin } from './backend/paths';
 import { startServices, type Services } from './backend/services';
 import { closeServer, makeShutdown, type ClosableServer } from './backend/shutdown';
+import { startingServer, type StartingServer } from './backend/starting';
 
 // Requests in flight get this long to finish on shutdown, the services at most SERVICES_STOP_MS before SIGKILL
 // (services.stop() returns within it + 0.4 s); the whole shutdown at most SHUTDOWN_LIMIT_MS (the runtime sends SIGKILL
@@ -20,6 +21,8 @@ const SERVICES_STOP_MS = 1000;
 const SHUTDOWN_LIMIT_MS = 2700;
 
 let services: Services | undefined;
+// The placeholder that answers until Misskey listens (starting.ts).
+let starting: StartingServer | undefined;
 // The HTTP server Misskey listens with (fastify's), once it called listen().
 let server: (ClosableServer & { listening: boolean }) | undefined;
 
@@ -52,6 +55,7 @@ const shutdown = makeShutdown({
 });
 
 async function stopAll() {
+	await starting?.close();
 	if (server) {
 		const drained = await closeServer(server, DRAIN_MS);
 		if (drained === 'cut') console.log(`[misskey] shutdown: connections still open after ${DRAIN_MS} ms were cut`);
@@ -107,7 +111,12 @@ async function capturingListen<T>(load: () => Promise<T>): Promise<T> {
 	proto.listen = function (this: ClosableServer & { listening: boolean }, ...args: unknown[]) {
 		server = this;
 		markLocalClients(this as unknown as http.Server);
-		return listen.apply(this, args);
+		// The starting page leaves the socket to Misskey first (fastify waits for the listen callback/event).
+		const placeholder = starting;
+		starting = undefined;
+		if (!placeholder) return listen.apply(this, args);
+		void placeholder.close().then(() => listen.apply(this, args));
+		return this;
 	};
 	try {
 		return await load();
@@ -136,6 +145,9 @@ async function main() {
 	const socketDir = process.env.ACDE_APP_SOCKETS;
 	if (!socketDir) throw new Error('ACDE_APP_SOCKETS is not set: run the backend through the acde runtime (acdev dev)');
 	const port = Number(process.env.PORT ?? 3000);
+	// Listen at once: the window gets a "starting" page instead of a failed load while the services start, the
+	// migrations run and Misskey boots.
+	starting = startingServer(s => s.listen(port));
 
 	services = await startServices({
 		dataDir: dir,

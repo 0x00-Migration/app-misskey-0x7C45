@@ -1,11 +1,12 @@
 // startServices with the real bundled binaries (node_modules/@embedded-postgres, vendor/valkey from bun install) in
 // temporary directories. Socket directories are short paths under /tmp (AF_UNIX paths hold at most 107 bytes).
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { dataDir, pgBinDir, upstreamRoot, valkeyBin } from '../src/backend/paths';
-import { pgQuery, processesIn, startServices, valkeyCommand, type Services } from '../src/backend/services';
+import { createServer } from 'node:net';
+import { lockName, pgQuery, processesIn, startServices, valkeyCommand, type Services } from '../src/backend/services';
 
 const T = 60_000;
 const fixture = resolve(import.meta.dir, 'fixtures/start-services.ts');
@@ -14,6 +15,22 @@ interface Env { data: string; sockets: string; lines: string[] }
 const envs: Env[] = [];
 const open: Services[] = [];
 const children: Bun.Subprocess[] = [];
+const dirs: string[] = [];
+
+// A short extra socket directory, removed after the test.
+function socketDir(): string {
+	const dir = mkdtempSync('/tmp/mks-');
+	dirs.push(dir);
+	return dir;
+}
+
+function kill(pid: number, sig: NodeJS.Signals = 'SIGKILL') {
+	try {
+		process.kill(pid, sig);
+	} catch {
+		// already gone (ESRCH)
+	}
+}
 
 function env(): Env {
 	const e = { data: mkdtempSync(join(tmpdir(), 'mk-svc-data-')), sockets: mkdtempSync('/tmp/mks-'), lines: [] as string[] };
@@ -85,10 +102,11 @@ afterEach(async () => {
 		c.kill('SIGKILL');
 	}
 	for (const e of envs.splice(0)) {
-		for (const pid of [...pgPids(e), ...valkeyPids(e)]) process.kill(pid, 'SIGKILL');
+		for (const pid of [...pgPids(e), ...valkeyPids(e)]) kill(pid);
 		rmSync(e.data, { recursive: true, force: true });
 		rmSync(e.sockets, { recursive: true, force: true });
 	}
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 describe('paths', () => {
@@ -174,7 +192,7 @@ describe('services', () => {
 
 	test('recovers after the previous backend was SIGKILLed while its services kept running', async () => {
 		const e = env();
-		const { child, first } = await spawnBackend(e, mkdtempSync('/tmp/mks-'));
+		const { child, first } = await spawnBackend(e, socketDir());
 		expect(first.owner).toBe(true);
 		await pgQuery(first.pgSocketDir, 'tester', 'app', ['CREATE TABLE notes (body text)', "INSERT INTO notes VALUES ('before')"]);
 		await valkeyCommand(first.redisSocket, 'SET k v');
@@ -188,14 +206,13 @@ describe('services', () => {
 		for (const pid of orphans) expect(pgPids(e).includes(pid) || valkeyPids(e).includes(pid)).toBe(false);
 		expect(await sql(s, 'SELECT body FROM notes')).toEqual([[['before']]]);
 		expect(await valkeyCommand(s.redisSocket, 'GET k')).toBe('$1');
-		rmSync(first.pgSocketDir, { recursive: true, force: true });
 	}, T);
 
 	test('recovers after the backend and its services were all SIGKILLed (stale postmaster.pid)', async () => {
 		const e = env();
 		const a = await start(e);
 		await sql(a, 'CREATE TABLE notes (body text)', "INSERT INTO notes VALUES ('before')");
-		for (const pid of [...pgPids(e), ...valkeyPids(e)]) process.kill(pid, 'SIGKILL');
+		for (const pid of [...pgPids(e), ...valkeyPids(e)]) kill(pid);
 		open.splice(0); // that backend is "dead": its stop() is not called
 		await a.stop(); // (only frees the lock name this test process holds; the children are gone already)
 		expect(existsSync(join(e.data, 'pg/postmaster.pid'))).toBe(true);
@@ -249,7 +266,7 @@ describe('services', () => {
 
 	test('two backends starting at once on a fresh data dir: one owner, one reuser, one initdb', async () => {
 		const e = env();
-		const other = mkdtempSync('/tmp/mks-');
+		const other = socketDir();
 		const [a, b] = await Promise.all([spawnBackend(e), spawnBackend(e, other)]);
 		expect([a.first.owner, b.first.owner].sort()).toEqual([false, true]);
 		expect(a.first.redisSocket).toBe(b.first.redisSocket);
@@ -258,6 +275,67 @@ describe('services', () => {
 		const reuser = a.first.owner ? b : a;
 		owner.child.kill('SIGTERM');
 		expect((await reuser.next()).lost).toContain('stopped');
-		rmSync(other, { recursive: true, force: true });
+	}, T);
+
+	test('committed writes survive SIGKILL of the backend, postgres and valkey', async () => {
+		const e = env();
+		const { child, first } = await spawnBackend(e);
+		await pgQuery(first.pgSocketDir, 'tester', 'app', ['CREATE TABLE notes (body text)', "INSERT INTO notes VALUES ('kept')"]);
+		expect(await valkeyCommand(first.redisSocket, 'SET greeting hello')).toBe('+OK');
+		for (const pid of [child.pid, ...valkeyPids(e), ...pgPids(e)]) kill(pid);
+		await child.exited;
+		const s = await start(e, socketDir());
+		expect(await sql(s, 'SELECT body FROM notes')).toEqual([[['kept']]]);
+		expect(await valkeyCommand(s.redisSocket, 'GET greeting')).toBe('$5');
+	}, T);
+
+	test('stop is done within 1.5 s even when a service ignores its stop signal', async () => {
+		const e = env();
+		const s = await start(e);
+		for (const pid of valkeyPids(e)) process.kill(pid, 'SIGSTOP'); // SIGTERM stays pending; SIGKILL still works
+		const t0 = performance.now();
+		await s.stop();
+		expect(performance.now() - t0).toBeLessThan(1500);
+		expect([...pgPids(e), ...valkeyPids(e)]).toEqual([]);
+	}, T);
+
+	test('when a service of the owner dies, reusers lose it too', async () => {
+		const e = env();
+		const owner = await spawnBackend(e);
+		const s = await start(e, socketDir());
+		expect(s.owner).toBe(false);
+		for (const pid of valkeyPids(e)) kill(pid);
+		expect(await Promise.race([s.lost, Bun.sleep(5000).then(() => 'timeout')])).toContain('stopped');
+		expect((await owner.next()).lost).toContain('valkey exited');
+	}, T);
+
+	test('an owner that stops right after answering ready: the next backend becomes the owner', async () => {
+		const e = env();
+		// A stand-in owner: answers ready with sockets that do not exist, then gives up the lock.
+		const fake = createServer(socket => {
+			socket.end(`${JSON.stringify({ state: 'ready', pgSocketDir: '/nonexistent', redisSocket: '/nonexistent/r.sock', pid: 1 })}\n`);
+			fake.close();
+		});
+		await new Promise<void>(r => fake.listen(lockName(e.data), r));
+		const s = await start(e);
+		expect(s.owner).toBe(true);
+		expect(await valkeyCommand(s.redisSocket, 'PING')).toBe('+PONG');
+	}, T);
+
+	test('a socket directory too long for AF_UNIX is refused up front', async () => {
+		const e = env();
+		const long = `/tmp/${'x'.repeat(100)}`;
+		await expect(startServices({ dataDir: e.data, socketDir: long, pgBin: pgBinDir(), valkeyBin: valkeyBin() }))
+			.rejects.toThrow(/bytes; AF_UNIX allows 107/);
+		expect(existsSync(long)).toBe(false);
+		expect(existsSync(join(e.data, 'pg'))).toBe(false);
+	}, T);
+
+	test('initdb leftovers of a killed first start are removed', async () => {
+		const e = env();
+		mkdirSync(join(e.data, 'pg.init-999999'), { recursive: true });
+		writeFileSync(join(e.data, 'pg.init-999999/junk'), 'x');
+		await start(e);
+		expect(readdirSync(e.data).sort()).toEqual(['pg', 'valkey']);
 	}, T);
 });

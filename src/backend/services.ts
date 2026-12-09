@@ -26,7 +26,14 @@
 //   Assumes all backends of one data directory share a network namespace (abstract sockets are per namespace).
 //
 // Stopping: SIGINT to postgres (SIGTERM would be a smart shutdown that waits for clients), SIGTERM to valkey (fsyncs
-// the append-only file and exits), in parallel; SIGKILL after stopTimeoutMs.
+// the append-only file and exits), in parallel; SIGKILL after stopTimeoutMs (default 1 s); stop() takes at most
+// stopTimeoutMs + 0.4 s and leaves no timers behind.
+//
+// Durability: PostgreSQL commits are fsynced (WAL). Valkey uses appendonly with the default appendfsync everysec: the
+// AOF is written before each reply, so a killed process loses nothing, but a host crash or power loss can lose about
+// the last second of Valkey writes (queued jobs, caches).
+//
+// Linux only (/proc, abstract sockets). Socket paths must fit AF_UNIX's 107 bytes; startServices refuses longer ones.
 //
 // Nothing here is app-specific: the database, its superuser and extensions come from the options.
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -35,7 +42,7 @@ import {
 	chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, unlinkSync,
 } from 'node:fs';
 import { createConnection, createServer, type Server, type Socket } from 'node:net';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 export interface ServicesOptions {
 	dataDir: string;
@@ -47,7 +54,7 @@ export interface ServicesOptions {
 	pgExtensions?: string[]; // created in pgDatabase (else in 'postgres') if missing
 	log?: (line: string) => void;
 	startTimeoutMs?: number; // default 60 s (first start includes initdb)
-	stopTimeoutMs?: number; // before SIGKILL; default 2 s
+	stopTimeoutMs?: number; // before SIGKILL; default 1 s (stop() returns within it + 0.4 s)
 }
 
 export interface Services {
@@ -67,6 +74,22 @@ const REDIS_SOCKET = 'redis.sock';
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+// Waits for `promise` at most ms; true if it settled in time. The timer is cleared either way.
+async function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<false>(resolve => {
+		timer = setTimeout(() => resolve(false), ms);
+		(timer as { unref?: () => void }).unref?.();
+	});
+	try {
+		return await Promise.race([promise.then(() => true), timeout]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+const MAX_SOCKET_PATH = 107; // sun_path is 108 bytes on Linux, with its final NUL
 
 function alive(pid: number): boolean {
 	try {
@@ -231,14 +254,14 @@ function startChild(name: string, file: string, args: string[], log: (line: stri
 	return entry;
 }
 
-// Stops the children: each gets its own stop signal, SIGKILL after timeoutMs.
+// Stops the children: each gets its own stop signal, SIGKILL after timeoutMs; returns within timeoutMs + 400 ms.
 async function stopChildren(children: { child: Child; sig: NodeJS.Signals }[], timeoutMs: number) {
 	const running = children.filter(({ child }) => child.running);
 	for (const { child, sig } of running) child.process.kill(sig);
 	const all = Promise.all(running.map(({ child }) => child.exited));
-	if (await Promise.race([all.then(() => true), sleep(timeoutMs).then(() => false)])) return;
+	if (await within(all, timeoutMs)) return;
 	for (const { child } of running) if (child.running) child.process.kill('SIGKILL');
-	await Promise.race([all, sleep(1000)]);
+	await within(all, 400);
 }
 
 // Processes of `exe` whose working directory is `dir`.
@@ -289,7 +312,9 @@ async function endOrphans(pgDir: string, valkeyDir: string, log: (line: string) 
 		else for (const pid of postgres) signal(pid, 'SIGTERM');
 		for (const pid of valkey) signal(pid, 'SIGTERM');
 		const left = await waitGone([...postgres, ...valkey], 5000);
-		for (const pid of left) signal(pid, 'SIGKILL');
+		// Only what is still ours: a pid that exited meanwhile may already belong to another process.
+		const still = new Set([...processesIn(pgDir, 'postgres'), ...processesIn(valkeyDir, 'valkey-server')]);
+		for (const pid of left) if (still.has(pid)) signal(pid, 'SIGKILL');
 		const stuck = await waitGone(left, 2000);
 		if (stuck.length) throw new Error(`[services] processes ${stuck.join(',')} on ${pgDir} / ${valkeyDir} do not exit`);
 	}
@@ -318,7 +343,11 @@ async function initCluster(pgBin: string, pgDir: string, user: string, log: (lin
 		rmSync(pgDir, { recursive: true });
 	}
 	const tmp = `${pgDir}.init-${process.pid}`;
-	rmSync(tmp, { recursive: true, force: true });
+	// Leftovers of an initdb that was killed (the lock makes sure no other initdb runs now).
+	const parent = dirname(pgDir);
+	for (const name of readdirSync(parent)) {
+		if (name.startsWith(`${basename(pgDir)}.init-`)) rmSync(join(parent, name), { recursive: true, force: true });
+	}
 	log(`[services] initdb ${pgDir}`);
 	const { code, output } = await run(join(pgBin, 'initdb'), [
 		'-D', tmp, '-U', user, '--auth=trust', '-E', 'UTF8', '--locale=C', '--no-instructions',
@@ -404,6 +433,13 @@ export async function startServices(opts: ServicesOptions): Promise<Services> {
 	for (const name of [user, ...(database ? [database] : []), ...extensions]) {
 		if (!IDENT.test(name)) throw new Error(`[services] not a plain SQL identifier: ${JSON.stringify(name)}`);
 	}
+	for (const socket of [PG_SOCKET, REDIS_SOCKET]) {
+		const path = join(opts.socketDir, socket);
+		const bytes = Buffer.byteLength(path);
+		if (bytes > MAX_SOCKET_PATH) {
+			throw new Error(`[services] socket path ${path} is ${bytes} bytes; AF_UNIX allows ${MAX_SOCKET_PATH}: use a shorter socket directory`);
+		}
+	}
 	const deadline = Date.now() + (opts.startTimeoutMs ?? 60_000);
 	mkdirSync(opts.dataDir, { recursive: true });
 	const name = lockName(opts.dataDir);
@@ -413,20 +449,22 @@ export async function startServices(opts: ServicesOptions): Promise<Services> {
 		if (server) return own(server, opts, log, user, database, extensions, deadline);
 		// Another backend owns the services: wait for its answer (it may still be starting them).
 		const { answer, socket } = await ask(name, Math.max(0, deadline - Date.now()));
+		let problem = answer && 'error' in answer && answer.error ? answer.error : 'no ready answer';
 		if (answer?.state === 'ready') {
 			try {
 				await pgQuery(answer.pgSocketDir, user, 'postgres', ['SELECT 1'], 2000);
 				const pong = await valkeyCommand(answer.redisSocket, 'PING', 2000);
 				if (pong !== '+PONG') throw new Error(`valkey answered ${pong}`);
+				log(`[services] reusing the services of backend ${answer.pid} (${answer.pgSocketDir}, ${answer.redisSocket})`);
+				return reuse(answer, socket);
 			} catch (error) {
+				// The owner may have stopped right after answering: try again, possibly as the owner.
 				socket.destroy();
-				throw new Error(`[services] the services of backend ${answer.pid} do not answer: ${(error as Error).message}`);
+				problem = `the services of backend ${answer.pid} do not answer: ${(error as Error).message}`;
 			}
-			log(`[services] reusing the services of backend ${answer.pid} (${answer.pgSocketDir}, ${answer.redisSocket})`);
-			return reuse(answer, socket);
 		}
 		if (Date.now() >= deadline) {
-			throw new Error(`[services] another backend holds ${opts.dataDir} and its services did not become ready${answer && 'error' in answer && answer.error ? `: ${answer.error}` : ''}`);
+			throw new Error(`[services] another backend holds ${opts.dataDir} and its services did not become ready: ${problem}`);
 		}
 		await sleep(100); // the owner is stopping or failed: try again, possibly as the owner
 	}
@@ -536,6 +574,10 @@ async function own(
 				child.exited.then(how => {
 					if (!stopping) {
 						log(`[services] ${child.name} exited unexpectedly (${how})`);
+						// Reusers lose the services too: drop their connections so their `lost` resolves, and turn away
+						// backends that come later.
+						announce({ state: 'failed', error: `${child.name} exited (${how})` });
+						for (const socket of clients) socket.destroy();
 						resolve(`${child.name} exited (${how})`);
 					}
 				});
@@ -555,7 +597,7 @@ async function own(
 				stopping = true;
 				announce({ state: 'stopping' });
 				for (const socket of clients) socket.destroy();
-				await stopChildren([{ child: vk, sig: 'SIGTERM' }, { child: pg, sig: 'SIGINT' }], opts.stopTimeoutMs ?? 2000);
+				await stopChildren([{ child: vk, sig: 'SIGTERM' }, { child: pg, sig: 'SIGINT' }], opts.stopTimeoutMs ?? 1000);
 				server.close();
 				log('[services] stopped');
 			})(),
@@ -564,7 +606,7 @@ async function own(
 		stopping = true;
 		announce({ state: 'failed', error: (error as Error).message });
 		const started = [valkey && { child: valkey, sig: 'SIGTERM' as const }, postgres && { child: postgres, sig: 'SIGINT' as const }];
-		await stopChildren(started.filter(x => !!x), 2000);
+		await stopChildren(started.filter(x => !!x), opts.stopTimeoutMs ?? 1000);
 		server.close();
 		throw error;
 	}

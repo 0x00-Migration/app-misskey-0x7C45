@@ -45,7 +45,11 @@
       "upstream/packages/frontend/assets",
       "node_modules/@embedded-postgres/linux-x64/native",
       "vendor/valkey/bin",
-      "vendor/valkey/COPYING"
+      "vendor/valkey/COPYING",
+      // Misskey's licence (AGPL-3.0) and notices, and the licences of the bundled PostgreSQL, Valkey and libraries
+      "LICENSE",
+      "COPYING",
+      "LICENSE-BUNDLED.md"
     ]
   },
   // capabilities: the system features the app uses. "fs": true gives the app's private folder and the folders the user

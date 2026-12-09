@@ -1,10 +1,9 @@
 # Misskey for Dopame OS
 
-> **当前状态：搭框架。** 原项目已作为子模块固定在 2026.11.1，迁移工作还没开始，现在打出来的包只是一个占位页面。
-> 下面「改了什么」「服务」各节写的是计划，标着「计划」的条目还没做；做完一条改一条，并对应到 `patches/` 里的补丁。
-
-把去中心化社交平台 [Misskey](https://github.com/misskey-dev/misskey) 迁移成 Dopame OS 应用：发帖、时间线、关注、通知、
-表情回应、文件和流式推送都在本机运行，PostgreSQL 和 Redis 随应用一起带上，不用另外安装。联邦（和其他实例互通）不在本次范围内。
+把去中心化社交平台 [Misskey](https://github.com/misskey-dev/misskey) 迁移成 Dopame OS 应用：注册、发帖、带图、回复、
+表情回应、时间线实时更新、关注和通知都在本机运行。PostgreSQL 和 Valkey（Redis 的开源分支）随应用一起带上，只走
+AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目的服务端和前端基本原样运行，改动都是 `patches/` 里的补丁，
+外加一层很薄的后端入口（`src/`）。联邦（和其他实例互通）不在本次范围内，见「已知问题」。
 
 ## 原项目
 
@@ -15,49 +14,154 @@
 | 许可证 | AGPL-3.0（[LICENSE](LICENSE)）；部分第三方代码另有说明，见 [COPYING](COPYING) |
 
 原项目在 `upstream/`（git 子模块，固定在上面的提交）。对它的改动都在 `patches/`，构建时由 `scripts/patches.sh apply` 打上去，不直接改原项目源码。
-按 AGPL-3.0，本仓库的全部改动以同一许可证公开。
 
 ## 改了什么
 
-| 补丁 | 改了什么 | 为什么 | 状态 |
-|---|---|---|---|
-| — | `re2` 换成纯 JS 正则或 WASM 版 | `re2` 是 V8 接口扩展，Bun 加载不了 | 计划 |
-| — | 工作进程不再由 `cluster` 拉起，改成同一个打包文件换模式启动（`spawn(process.execPath, [process.argv[1], '<模式>'])`） | 后端打成一个 JS 文件，`cluster` 的工作进程入口找不到 | 计划 |
-| — | 后端启动时初始化并拉起随包的 PostgreSQL、Redis，数据库连接改走 AF_UNIX 套接字 | 应用里自带数据库和缓存，不对外开端口 | 计划 |
-| — | 站点地址按页面来源 `http://acde.local` 配置 | Dopame OS 应用页面的来源固定是它 | 计划 |
-| — | 关掉 Service Worker（`packages/sw`）相关的注册和推送通知 | Dopame OS 页面里没有 Service Worker | 计划 |
-| — | 前端产物、迁移脚本、语言包用 `backend.files` 随应用带上；数据和上传文件写应用数据目录 | 后端打成单文件后按目录读的文件要单独列出；安装目录只读 | 计划 |
-| — | 外部链接交给系统浏览器打开 | 应用窗口没有地址栏 | 计划 |
+### 对原项目的补丁（`patches/`，每个补丁的提交说明里有详细原因和检查方法）
+
+「页面运行时」指 Dopame OS 的页面运行时（在 acdev 1.2.3 / `acde/1.1.1` 里复现；每个问题的最小复现见
+`docs/superpowers/notes/2026-12-09-runtime-compat.md`）。
+
+**构建**
+
+| 补丁 | 改了什么 | 为什么 |
+|---|---|---|
+| `0001-bun-lockfile` | 提交 Bun 从 `pnpm-lock.yaml` 迁移出的 `bun.lock`（去掉两个 `github:` 开发依赖的 integrity）；`pnpm-workspace.yaml` 的 overrides 写进 `package.json`；`trustedDependencies: ["v-code-diff"]` | 只用 Bun 构建（不用 Node、pnpm）；让 `bun install --frozen-lockfile` 每次装同样的版本，不用每次现场迁移（约 2 分钟，且那两个依赖的哈希对不上会失败） |
+| `0002-re2-shim` | `re2` 换成 `class RE2 extends RegExp {}`，删掉 `re2` 依赖 | `re2` 是按 Node V8 ABI 编译的原生扩展，Bun 加载不了，后端启动就失败。代价：RE2 保证线性时间，`RegExp` 可能指数回溯，用户在自己的屏蔽词设置里写出灾难性正则会卡住事件循环（单用户本机实例，只影响自己） |
+| `0003-three-locales` | 前端只构建 `ja-JP`、`en-US`、`zh-CN` 三种语言 | 每种语言一整份前端（约 7 MB），28 种时前端 201 MB；现在 31 MB |
+
+**服务端：适应应用目录**
+
+| 补丁 | 改了什么 | 为什么 |
+|---|---|---|
+| `0004-files-dir-from-env` | 设了 `MISSKEY_FILES_DIR` 时上传文件存那里 | 原来存 `<rootDir>/files`，在安装目录里，运行时只读；现在存应用数据目录 |
+| `0005-no-external-error-images` | 去掉页面里指向 `https://xn--931a.moe/assets/…` 的错误图 / 提示图 `<link rel=prefetch>` 默认值 | 页面运行时加载外站资源时，对方 keep-alive 不关连接就一直挂着；离线时也白等。客户端本来就读实例自己的设置，没设时不显示图 |
+
+**页面运行时的兼容处理**
+
+| 补丁 | 改了什么 | 为什么 |
+|---|---|---|
+| `0006-setup-waves-without-smil` | 首次设置页顶部的波浪 `<path>` 以动画第一帧作为 `d` | 页面运行时不跑 SMIL 动画，路径为空，标题上方一片空白 |
+| `0010-menu-guard-no-pointer-events` | 菜单里盖在选项上的「防误触」层 `pointer-events: none` | 页面运行时做点击检测时不看 `clip-path`，这层挡住了所有菜单项（「添加账号」等点了没反应）。代价：浏览器里也没了往子菜单斜着移动时的预测锥形区域；子菜单照常在悬停时打开 |
+| `0011-emoji-picker-scroll-clip` | 表情选择器的列表 `isolation: isolate` | 页面运行时不把带 `z-index` 的后代裁剪在非层叠上下文的滚动容器里，折叠分组的标题画到了选择器外面 |
+| `0012-post-button-label` | 导航栏「Note」按钮的文字 `display: inline-block` | 页面运行时把定位的行内盒画在定位的 `::before` 下面，按钮只剩铅笔图标 |
+| `0013-single-media-height` | 只有一张图的帖子，图片格子 `max-height: inherit` | 页面运行时不按网格的 `max-height` 重算 `1fr` 行，大图溢出，盖住帖子下面的回复 / 回应按钮 |
+
+**原项目自己的问题（迁移中发现）**
+
+| 补丁 | 改了什么 | 为什么 |
+|---|---|---|
+| `0008-file-server-assets-path` | 文件服务的备用图片目录改成 `src/server/assets` | 原代码找 `src/server/file/assets`，这个版本里不存在：`/files/app-default.jpg` 返回 500、`?fallback` 返回 404 |
+| `0009-retention-heatmap-without-data` | 留存热力图没有数据点时返回透明色 | 新实例没有留存数据，每次打开控制面板仪表盘都报 `TypeError … reading 'v'`（未处理的 Promise 拒绝） |
+| `0015-system-accounts-created-once` | 同一进程里并发获取系统账号（`system.actor` 等）时只创建一次；别的进程先建好了就用那个 | 首次设置向导改实例名时，两处同时创建，撞唯一键，后端日志出现未处理的 Promise 拒绝（复现：并发 5 次 `admin/update-meta` 得 8 条，改后 0 条） |
+
+**应用自己的选择**
+
+| 补丁 | 改了什么 | 为什么 |
+|---|---|---|
+| `0007-setup-without-setup-password` | 首次设置页去掉「Initial password for setup」输入框 | 只有运维在配置里写了 `setupPassword` 才有用；配置由本应用生成，从不写它，填了反而报错 |
+| `0014-accessible-names` | 只有图标的按钮 / 链接用提示文字作 `aria-label`；页头标签页、帖子下方按钮（Reply、Renote、Add reaction、Clip、Menu）、关闭按钮、More!、图片的 Menu / Hide 有名字；`MkInput` / `MkTextarea` 用 `aria-labelledby` 关联标签 | 读屏和按角色、名字操作界面（总管、端到端测试）都要靠这些名字。界面看起来没有变化 |
+
+### 适配层（`src/`，不是补丁）
+
+- **薄后端入口 `src/server.ts`**：立刻在 `PORT` 上监听一个「Misskey 正在启动」页（`src/backend/starting.ts`，见下）→ 启动随包的
+  PostgreSQL 和 Valkey（`src/backend/services.ts`）→ 在数据目录写 `misskey.yml`（`src/backend/config.ts`）→ 设置环境变量
+  `MISSKEY_CONFIG_YML`、`MK_DISABLE_CLUSTERING=1`（单进程：HTTP、流式推送、任务队列都在同一进程）、`MISSKEY_FILES_DIR`、
+  `TMPDIR`、`NODE_ENV=production` → 在进程内跑数据库迁移（`src/backend/migrate.ts`，用 PostgreSQL advisory lock 防止两个后端同时迁移）
+  → 按运行时算出的路径动态 `import` 原项目 rolldown 构建出的 `packages/backend/built/entry.js`。原项目的代码不经过 acdev 打包，
+  构建产物和裁剪后的生产依赖通过 `backend.files` 原样带进包。
+- **生成的配置**：`url: http://acde.local/`（应用页面的来源）、数据库走套接字目录（trust 认证，无密码）、`redis.path` 指向 Valkey 套接字、
+  全文搜索用 PostgreSQL 的 `LIKE`（不带 Meilisearch）、`clusterLimit: 1`、关掉按 IP 限流（所有请求都来自本机同一套接字）。每次启动重写，手改会被覆盖。
+- **启动页**（`src/backend/starting.ts`）：运行时只给后端约 10 秒开始监听，Misskey 首次启动（`initdb`、351 个迁移、Nest 启动）本机就要 8～9 秒，
+  负载高时 11.5 秒，窗口会停在「Failed to fetch」。现在后端立刻监听，页面先看到一个中英双语的「正在启动」页（HTTP 503，显示当前步骤），它轮询
+  `/api/meta`，Misskey 能应答后自己刷新；Misskey 调 `listen()` 时这个页先让出同一个套接字。60 秒没有进展时页面提示「启动比预期慢」；
+  启动 120 秒后 Misskey 还没监听，后端退出（让运行时重启）。启动途中收到关机信号时，已经启动的服务也会停掉。
+- **客户端地址**（`src/backend/client-address.ts`）：经 Unix 套接字来的请求没有远端地址，Misskey 写登录记录（IP 列不能为空）时每次登录都出一条
+  未处理的 Promise 拒绝；现在这类请求的地址记为 `127.0.0.1`。
+- **关机**（`src/backend/shutdown.ts`）：收到 SIGTERM / SIGINT 时停止监听，进行中的请求最多等 300 ms，再停 Valkey 和 PostgreSQL（最多 1.4 秒），
+  整个过程不超过 2.7 秒（运行时 3 秒后 SIGKILL）。原项目自己的 SIGTERM / SIGINT 处理（立即退出）被换成这个。Valkey 停下后原项目的
+  ioredis 客户端重连失败的日志在关机期间合并成一行。启动前出现未捕获异常就退出（让运行时重启），开始监听后只记日志
+  （`src/backend/fatal.ts`），避免触发运行时「一分钟崩溃 4 次就不再重启」。
+
+### 构建步骤（`bun install` 的 `postinstall`）
+
+- `scripts/valkey.sh`：从固定的源码包编译 Valkey 9.0.8（下载后校验 sha256，见「许可证」），`make BUILD_TLS=no USE_SYSTEMD=no`，strip，
+  输出 `vendor/valkey/bin/valkey-server`（4.3 MB，只链接 libc / libm）。输入没变时跳过。
+- `scripts/build-upstream.sh`：`upstream/` 为空时自己取原项目（有 `.git` 时 `git submodule update --init --depth 1`，没有时按
+  `scripts/upstream-commit` 浅克隆，带重试；只用本次命令的 `GIT_CONFIG_*` 环境变量，不改全局 git 配置）→ 打补丁 →
+  `bun install --frozen-lockfile` → 按顺序用 `bun --bun` 构建 misskey-js、i18n、reversi、bubble-game、icons-subsetter、sw、backend、
+  frontend、frontend-embed → 裁剪依赖（`scripts/prune-upstream.ts`：只留构建出的后端和迁移里实际 import 的包及其依赖，1.2 GB → 约 83 MB；
+  不留 Sentry）→ 删掉非 linux-x64 的预编译文件 → 检查每个原生扩展都在白名单里且是 N-API（Bun 能加载）。输入（补丁、脚本、提交号、Bun 版本）没变时整步跳过。
+- `scripts/public-files.sh`：把前端产物硬链接到 `vendor/public/`，作为应用自己的文件（`"public"`）。页面运行时只从应用文件加载 ES 模块，
+  Misskey 的启动脚本 `import` 的是 `/vite/<语言>/…`。
+- PostgreSQL 18.7 来自 npm 包 `@embedded-postgres/linux-x64@18.7.0-beta.19`（预编译，带自己的库；它的安装脚本只建库文件的符号链接）。
+- 只需要 Bun、git、gcc / make（编译 Valkey）；不需要 Node、pnpm。
 
 ## 服务
 
 **随包带的：**
 
-| 服务 | 版本 | 通信方式 |
-|---|---|---|
-| PostgreSQL | 计划 18（与原项目 `compose_example.yml` 一致） | AF_UNIX 套接字：`unix_socket_directories` 设为 `$ACDE_APP_SOCKETS`，套接字文件 `.s.PGSQL.5432` |
-| Redis | 计划 7（与原项目 `compose_example.yml` 一致） | AF_UNIX 套接字：`unixsocket` 设为 `$ACDE_APP_SOCKETS/redis.sock` |
-
-两者都由后端作为子进程启动；首次启动时在应用数据目录里初始化（PostgreSQL `initdb`）。关闭应用时随后端一起退出。
+| 服务 | 版本 | 通信方式 | 存在哪 |
+|---|---|---|---|
+| PostgreSQL | 18.7（原项目 `compose_example.yml` 用 18） | AF_UNIX：`$ACDE_APP_SOCKETS/.s.PGSQL.5432`（`listen_addresses=''`，套接字权限 0700），用户和数据库 `misskey` | `<数据目录>/pg` |
+| Valkey | 9.0.8（Redis 协议兼容；原项目用 Redis 7） | AF_UNIX：`$ACDE_APP_SOCKETS/redis.sock`（`--port 0`，权限 700） | `<数据目录>/valkey`（AOF，`appendfsync everysec`） |
 
 **现场安装的：** 无。
+
+- 由后端启动，放在自己的进程组里：运行时关窗口时给后端的进程组发 SIGTERM，服务不会被同时杀掉，而是由后端按顺序停（PostgreSQL 用 SIGINT 快速关机，
+  Valkey SIGTERM，超时 SIGKILL）。
+- 首次启动在数据目录里 `initdb`（先建在临时目录再改名，中途被杀不会留下半个库）；之后复用。
+- 同一个数据目录只能有一个后端拥有这两个服务：用抽象 Unix 套接字 `\0dopame-services-<数据目录的 sha256>` 当锁，持有者死了内核自动释放。
+  第二个后端拿不到锁时连上第一个，复用它的服务；第一个停了或死了，第二个退出，由运行时重启，成为新的拥有者。
+- 上一个后端被 SIGKILL（或崩溃）后留下的 PostgreSQL / Valkey，下一次启动时按「可执行文件 + 工作目录在本数据目录」认出来先停掉，
+  再清掉过期的 `postmaster.pid`，然后正常启动（`quality/stability.e2e.ts` 测过）。
 
 ## 核心功能怎么验
 
 编号对应推荐清单里 Misskey 的核心功能。
 
 1. **第一个账号成为管理员**
-   全新安装后打开应用 → 按提示创建第一个账号。
-   应看到：登录后能进入「控制面板」，账号显示为管理员。
+   全新安装后打开应用（首次启动先看到几秒「Misskey is starting…」页）→ 设置页里创建第一个账号 → 设置向导点完。
+   应看到：登录后菜单里有「Control Panel」，能打开仪表盘和用户列表。
 2. **发帖、带图、回复、表情回应**
    发一条帖子并附一张本机图片 → 对这条帖子回复一条 → 再给它加一个表情回应。
    应看到：时间线里帖子带着图片，下面有回复，表情回应计数为 1。
 3. **两个窗口里时间线实时更新**
    开两个应用窗口，都停在主页时间线 → 在其中一个窗口发帖。
-   应看到：另一个窗口不用刷新，帖子自动出现在时间线顶部。
+   应看到：另一个窗口不用刷新，帖子自动出现在时间线里。
 4. **关注后对方收到通知**
-   管理员在控制面板里新建第二个账号（或退出后注册第二个账号）→ 用账号 A 关注账号 B → 换成账号 B 打开通知。
-   应看到：B 的通知里有「A 关注了你」。
+   管理员在 Control Panel > Users 里新建第二个账号 → 在第二个窗口用账号菜单「Add account」登录它 → 打开管理员的主页点 Follow。
+   应看到：管理员窗口不用刷新就弹出「followed you」，通知列表里也有。
+
+**自动验证：** `e2e/core.e2e.ts` 有 5 个测试，在真实的页面运行时里操作界面，控件只按角色和名字找：
+
+| 测试 | 对应 |
+|---|---|
+| `first account becomes admin` | 1（每次用全新的数据目录） |
+| `posts with an image, replies and reacts` | 2（图片经真实的文件选择框上传，并确认图片加载出来） |
+| `timeline updates live in a second window` | 3（第二个窗口登录另一个账号，页面里留的标记在帖子出现后还在 = 没刷新） |
+| `follow notifies the other account` | 4 |
+| `data survives a full restart` | 数据不丢：帖子、图片、关注在完全退出再打开后都在 |
+
+运行：
+
+```sh
+bun install --frozen-lockfile   # 第一次会构建原项目，见「安装与使用」
+bun test                        # 适配层和构建的单元测试（会真的启动随包的 PostgreSQL / Valkey，用临时目录）
+scripts/patches.sh check        # 补丁都已打上 / 能按顺序打上
+acdev test e2e/                 # 核心功能的端到端测试，约 4 分钟
+scripts/quality-check.sh        # 稳定性检查，约 13 分钟（见下）
+```
+
+每个端到端测试自己启动应用（带一个空桌面，存储放在测试的临时目录），所以能开第二个窗口，也能整个关掉再打开；原因写在
+`e2e/helpers.ts` 开头。
+
+**稳定性检查：** `scripts/quality-check.sh` 把上面 5 个测试连跑两遍（第二遍用第一遍留下的同一份数据），每遍之后在所有应用会话的
+后端日志里找 `unhandled` / `uncaught` / `Error:` / PostgreSQL 的 `ERROR:`、在页面日志里找未捕获的错误，有就失败，并确认没有 PostgreSQL /
+Valkey 进程留下；再跑 `quality/stability.e2e.ts`：发带图帖子、表情回应、关注、改显示名 → 完全退出 → 再打开，五样都在，PostgreSQL 报告上次是正常关机；
+关掉最后一个窗口后端正常退出，再打开照常；运行中 SIGKILL 后端，下次启动收拾掉留下的服务，数据完好。设了 `MISSKEY_INSTALLED_XDG`
+（`acdev install` 装进去的目录）时再跑 `quality/installed.e2e.ts`，测装好的包。最近一次结果（全部通过）和截图在
+`docs/superpowers/notes/quality-evidence.md`。
 
 ## 新功能
 
@@ -65,37 +169,115 @@
 
 ## 总管
 
-**总管能操作：** 计划。按钮、输入框、帖子列表、对话框都给出可读的名字和角色，图标按钮补 `aria-label`。
+**总管能操作：** 部分。补丁 `0014` 给原来没有名字的图标按钮和输入框补了名字，端到端测试只靠角色和名字就能走完上面四项核心功能；
+核心流程以外的界面没有逐个检查过，例如对话框里的文本框（`os.inputText`，如 Control Panel > Users > Add a user）还没有名字。
 
-**总管能调用：** 计划（接口随 acdev 下一个发布版提供）。打算声明的功能：发帖、回复、关注用户。
+**总管能调用：** 没有（acdev 的接口还没发布）。
 
 ## AI 工具
 
-- Claude Code（模型 Claude Opus 5.5）：阅读原项目代码、搭仓库框架、写补丁和 README。
+- Claude Code（模型 Claude Opus 5.5）：阅读原项目代码、做构建和服务的实验、找页面运行时的问题并写复现、写补丁、适配层、构建脚本、测试和 README。
 
 ## 安装与使用
 
-迁移完成后补全。
+**需要：** Bun 1.4.5（`package.json` 的 `packageManager`）、git、gcc 和 make（编译 Valkey）、acdev 1.2.3、能上网（构建时下载原项目、
+依赖和 Valkey 源码）。不需要 Node。只支持 Linux x86_64。
 
-## 已知问题
-
-- 联邦（ActivityPub 与其他实例互通）不做。
-
-## 仓库结构
-
-```
-upstream/            原项目（git 子模块，固定在 2026.11.1）
-patches/             对原项目的改动，一个补丁一件事（写法见 patches/README.md）
-scripts/patches.sh   把补丁打到 upstream/ 上（apply / check / reset）
-src/                 适配层
-acde.config.jsonc    应用配置
-LICENSE, COPYING     原项目的许可证和版权说明
-```
-
-取代码时带上子模块：
+**构建和安装：**
 
 ```sh
 git clone https://github.com/0x00-Migration/app-misskey-0x7C45.git
 cd app-misskey-0x7C45
-git submodule update --init
+bun install --frozen-lockfile   # postinstall：编译 Valkey、取原项目、打补丁、装依赖、构建、裁剪
+acdev build                     # 打包到 .acde/（约 200 MB；acdev 提示后端 145 MB 超过 100 MB，只是警告）
+acdev install                   # 安装（会先再 build 一次）
+```
+
+不需要先拉子模块：`upstream/` 为空时构建脚本自己取。本机全新克隆、Bun 缓存里已有依赖时 `bun install` 约 2.5～3.5 分钟（Valkey 编译约 1.5 分钟）；
+空缓存还要下载约 1.1 GB。再次 `bun install` 几乎不花时间。开发时用 `acdev dev`。
+
+**第一次打开：** 先看到「Misskey is starting…」页，几秒后（本机约 8 秒）出现 Misskey 的设置页，创建管理员账号。之后启动约 2.5 秒。
+界面语言跟随系统语言（日语、英语、简体中文之一），否则英语。
+
+**数据放在哪：** 应用数据目录（运行时给的 `$ACDE_APP_DATA`，也是后端的工作目录）：
+
+```
+pg/          PostgreSQL 数据库（账号、帖子、关注、通知、设置……几乎所有东西）
+valkey/      Valkey 的 AOF（任务队列、缓存、时间线缓存）
+files/       上传的文件和它们的缩略图
+tmp/         临时文件（上传中、图片转换），超过一天的在启动时清掉
+misskey.yml  每次启动重新生成的 Misskey 配置
+```
+
+套接字在运行时给的 `$ACDE_APP_SOCKETS` 里，每次启动新建，不存数据。完全退出再打开，以上数据都在（测试见上）。登录状态存在页面的
+本地存储里（Misskey 自己的做法），重启后不用重新登录。
+
+**备份：** 先完全退出应用（确认没有窗口开着），再整个复制数据目录；恢复时在应用关着的情况下把它放回去。PostgreSQL 的文件只有在它停着时
+复制才一致。这个备份 / 恢复流程本身没有测过；Misskey 自带的导出（设置里的 Import and export）也没在本应用里测过。
+
+## 已知问题
+
+- **没有联邦：** 实例地址是 `http://acde.local/`（应用页面的来源），别的服务器访问不到，所以不能和其他 Misskey / Mastodon 等实例互通，
+  别的实例的用户关注不了这里的账号。查找、关注远程用户也没测过。只是一个本机的单实例。
+- **不发邮件：** 没有配置 SMTP，注册不需要邮箱验证，忘了密码没法自己找回：其他账号可由管理员在控制面板的用户页「Reset password」，
+  管理员自己的密码忘了就没有办法（都没测过）。在控制面板里自己配 SMTP 理论上可以，也没测过。
+- **没有推送通知、没有 Service Worker：** 页面运行时不支持 Service Worker，Misskey 的 `sw.js` 不会运行，也就没有系统推送通知；
+  应用开着时的应用内通知（弹出提示、通知列表）照常，靠流式推送。
+- **Passkey（WebAuthn）登录没测过**，登录框里的「Sign in with Passkey」不知道能不能用。
+- **大文件和非图片文件的上传没测过。** 没有带 ffmpeg，视频的缩略图生成、视频探测之类需要 ffmpeg 的功能用不了。
+- **About Misskey 页面会请求外站：** 它显示的贡献者头像来自 `avatars.githubusercontent.com`，在页面运行时里外站加载可能一直挂着；
+  没改，也没在运行时里验证过会不会影响这个页面。其他页面在加载时不请求外站（补丁 `0005`）。
+- **只有三种界面语言：** 日语、英语、简体中文（补丁 `0003`）。
+- **正则不再保证线性时间：** 见补丁 `0002`。
+- **菜单的子菜单预测：** 见补丁 `0010`，往子菜单斜着移动鼠标时可能先悬停到途中的选项。
+- **多个窗口共用页面存储：** 第二个窗口可以登录另一个账号（测试就这样用），但下次启动时恢复的是最后写入存储的那个账号。
+- **后端被 SIGKILL 后服务还在跑：** PostgreSQL / Valkey 在自己的进程组里，后端被强杀（例如关机超过 3 秒）时它们留下来，直到下次打开应用时
+  才被停掉（数据完好，`quality/stability.e2e.ts` 测过）。这期间它们的套接字目录已被运行时删掉，别的程序也连不上它们。
+- **日志里的无害警告：** Valkey 的 `WARNING Memory overcommit must be enabled!`（取决于主机的 sysctl），启动时 `pg` 的一条 `DeprecationWarning`。
+- **小瑕疵：** 发帖框的附件列表把类型显示成「image/」（后面的「png」没画出来），没查到原因。
+- **包较大：** `.acde/` 约 200 MB，其中 PostgreSQL 60 MB、表情图片 45 MB、sharp 的 libvips 18 MB。
+- **随包的 PostgreSQL 带着 OpenSSL 1.1：** 它来自 `@embedded-postgres/linux-x64` 的预编译包，OpenSSL 1.1 已停止维护；这里 PostgreSQL 只开
+  Unix 套接字、不用 TLS。
+- **glibc：** `valkey-server` 在构建机上编译，要求的 glibc 不低于构建机提供的符号版本（本机构建的要求 `GLIBC_2.38`；CI 在 ubuntu-24.04 上，glibc 2.39）；
+  PostgreSQL 预编译包要求 `GLIBC_2.27`。glibc 比构建机旧的系统上 Valkey 可能启动不了。
+- **只在无头环境验证过：** 本机没有 Dopame 桌面和 Dopame OS，所有测试（端到端、稳定性、全新克隆构建后 `acdev install` 再打开）都在 acdev 的
+  无头会话里跑（acdev 1.2.3，页面运行时 `acde/1.1.1`），没有在显示器上的窗口里跑过。
+- **〔待更新〕Dopame OS 虚拟机：** 还没在 Dopame OS 虚拟机里装过、打开过（`acdev vm start` 在本机没有 `/dev/vhost-vsock` 权限）。
+  Valkey 的 glibc 在真实 Dopame OS 上能不能用还没确认。
+
+## 许可证
+
+- **Misskey**：AGPL-3.0（[LICENSE](LICENSE)，第三方部分见 [COPYING](COPYING)）。本应用分发的是**修改过的** Misskey；本仓库
+  （https://github.com/0x00-Migration/app-misskey-0x7C45 ）就是它的对应源码：原项目固定的提交（`scripts/upstream-commit`）+ `patches/`
+  + 构建脚本 `scripts/` + 适配层 `src/`，按「安装与使用」构建就得到同样的包。本仓库的改动同样以 AGPL-3.0 发布。注意：Misskey 的
+  「About Misskey」页面默认链接到原项目仓库；要按 AGPL 第 13 条给通过网络使用这个实例的人提供修改后的源码，可以在控制面板里
+  （Control Panel > General 的「Repository URL」）把实例的仓库地址改成本仓库（没测过）。
+- **随包的其他程序**（PostgreSQL 18.7、Valkey 9.0.8 及它们带的库，npm 包 `@embedded-postgres/linux-x64`，以及原项目生产依赖里的
+  sharp / libvips、表情图片等）的来源、版本和许可证见 [LICENSE-BUNDLED.md](LICENSE-BUNDLED.md)；这个文件和 `LICENSE`、`COPYING` 都随包带上
+  （`backend.files`）。其中 Valkey 从固定的源码包编译：
+  `https://codeload.github.com/valkey-io/valkey/tar.gz/refs/tags/9.0.8`，
+  sha256 `bd14f6fb0ee8d5c0e7e78073ef9cb24168bddebbe1b0fbf057e1b8d4f342b585`。
+
+## 仓库结构
+
+```
+upstream/                  原项目（git 子模块，固定在 2026.11.1）
+patches/                   对原项目的改动，一个补丁一件事（写法见 patches/README.md）
+scripts/patches.sh         把补丁打到 upstream/ 上（apply / check / reset）
+scripts/build-upstream.sh  postinstall：取原项目、打补丁、装依赖、构建、裁剪
+scripts/prune-upstream.ts  只留运行时用得到的依赖
+scripts/valkey.sh          postinstall：下载、校验、编译 Valkey
+scripts/public-files.sh    postinstall：前端产物链接到 vendor/public/
+scripts/upstream-commit    原项目固定的提交号（没有子模块时按它取代码）
+scripts/test-build.sh      从提交的 HEAD 全新克隆，跑两遍 bun install，检查构建结果，再 acdev build
+scripts/quality-check.sh   稳定性检查：端到端测试连跑两遍并查日志，数据保留、关窗口、SIGKILL 后恢复
+src/server.ts              薄后端入口
+src/backend/               服务、配置、迁移、启动页、客户端地址、关机
+test/                      单元测试（bun test）
+e2e/                       核心功能的端到端测试（acdev test）
+quality/                   稳定性检查和已安装包的测试（scripts/quality-check.sh 运行）
+docs/superpowers/          计划、实验记录、页面运行时问题的复现、包大小、质量检查证据
+acde.config.jsonc          应用配置
+LICENSE, COPYING           原项目的许可证和版权说明
+LICENSE-BUNDLED.md         随包的 PostgreSQL、Valkey 等的许可证
 ```

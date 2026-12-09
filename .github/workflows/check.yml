@@ -18,8 +18,9 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    # bun install runs the postinstall: Valkey from source (~1.5 min), then upstream fetched, installed, built and
-    # pruned. TIMING_PLACEHOLDER Bun, git, gcc/make only; no Node, no pnpm.
+    # bun install runs the postinstall: Valkey from source, then upstream fetched, installed, built and pruned.
+    # scripts/test-build.sh, fresh clone on a dev machine with a warm Bun cache (2026-12-09): 204 s (Valkey 97 s,
+    # upstream 69 s + submodule fetch); an empty Bun cache adds ~1.1 GB of downloads. Bun, git, gcc/make only.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

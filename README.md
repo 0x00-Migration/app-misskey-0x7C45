@@ -185,7 +185,7 @@ Valkey 进程留下；再跑 `quality/stability.e2e.ts`：发带图帖子、表�
 
 ## 安装与使用
 
-**需要：** Bun 1.4.5（`package.json` 的 `packageManager`）、git、gcc 和 make（编译 Valkey）、acdev 1.2.3、能上网（构建时下载原项目、
+**需要：** Bun 1.4.5（`package.json` 的 `packageManager`）、git、gcc 和 make（编译 Valkey）、acdev 1.2.3-ces.7（比赛用的版本；开发时用 1.2.3，两个版本都跑过完整质量检查）、能上网（构建时下载原项目、
 依赖和 Valkey 源码）。不需要 Node。只支持 Linux x86_64。
 
 **构建和安装：**
@@ -247,7 +247,7 @@ misskey.yml  每次启动重新生成的 Misskey 配置
 - **glibc：** `valkey-server` 在构建机上编译，要求的 glibc 不低于构建机提供的符号版本（本机构建的要求 `GLIBC_2.38`；CI 在 ubuntu-24.04 上，glibc 2.39）；
   PostgreSQL 预编译包要求 `GLIBC_2.27`。glibc 比构建机旧的系统上 Valkey 可能启动不了。
 - **只在无头环境验证过：** 本机没有 Dopame 桌面和 Dopame OS，所有测试（端到端、稳定性、全新克隆构建后 `acdev install` 再打开）都在 acdev 的
-  无头会话里跑（acdev 1.2.3，页面运行时 `acde/1.1.1`），没有在显示器上的窗口里跑过。
+  无头会话里跑（acdev 1.2.3，页面运行时 `acde/1.1.1`；以及 acdev 1.2.3-ces.7），没有在显示器上的窗口里跑过。
 - **还没在真实的 Dopame OS 虚拟机里跑过：** 开发机上虚拟机起不来（没有 `/dev/vhost-vsock` 权限）。随包的 Valkey 要求 glibc ≥ 2.38
   （在 Ubuntu 24.04 / glibc 2.39 上构建）。只在本机用 `acdev dev` 和 `acdev install` 测过。
 

@@ -1,7 +1,7 @@
-From 1f860479c56e1ae01a7fffa19369127ebf7bf627 Mon Sep 17 00:00:00 2001
+From bfb436be7737576c1341034b96261f60d91b2dbb Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 18:32:47 +0800
-Subject: [PATCH 13/14] Notes with one image: the image keeps to the media box
+Subject: [PATCH] Notes with one image: the image keeps to the media box
 
 A note with a single image shows it in a one-row grid
 (grid-template-rows: 1fr) with max-height clamp(64px, 50cqh, min(360px,
@@ -14,6 +14,10 @@ row 410 px: the image overflowed and the note's footer (reply, renote,
 reaction, menu) was drawn over its lower part. The grid item now has the
 same max-height as the grid (max-height: inherit), so the row and the
 grid agree in both.
+
+Regression check: post a note with one 1440x900 image: the image ends
+above the note footer, and the footer buttons (reply, renote, reaction)
+take clicks (e2e posting test).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

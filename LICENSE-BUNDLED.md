@@ -20,7 +20,8 @@ programs below. This file, `LICENSE` and `COPYING` are shipped in the package (`
 - Shipped: `node_modules/@embedded-postgres/linux-x64/native/` (`bin/`, `lib/`, `share/`), the prebuilt binaries of
   the npm package `@embedded-postgres/linux-x64@18.7.0-beta.19`
   (https://github.com/leinelissen/embedded-postgres, MIT, Copyright (c) 2022 Lei Nelissen), which are based on
-  zonky's embedded-postgres-binaries (https://github.com/zonkyio/embedded-postgres-binaries). Not modified.
+  zonky's embedded-postgres-binaries (https://github.com/zonkyio/embedded-postgres-binaries). Not modified. The
+  package's licence is shipped next to them (`node_modules/@embedded-postgres/linux-x64/LICENSE.md`).
 - PostgreSQL source: https://www.postgresql.org/ftp/source/v18.7/
 - Licence: the PostgreSQL Licence (https://www.postgresql.org/about/licence/):
 
@@ -61,3 +62,5 @@ other than MIT/ISC/BSD/Apache-2.0 worth naming:
   source https://github.com/lovell/sharp-libvips (v1.3.4); `sharp@0.35.5` itself is Apache-2.0.
 - `@misskey-dev/emoji-assets@17.0.3` (emoji images): MIT AND CC-BY-4.0 (Twemoji, Fluent Emoji and others; licence
   files in the package).
+- `argparse@3.0.4` (a dependency of `js-yaml`, which reads Misskey's configuration): PSF-2.0 (Python Software
+  Foundation License 2.0: a port of Python's argparse module; licence file in the package).

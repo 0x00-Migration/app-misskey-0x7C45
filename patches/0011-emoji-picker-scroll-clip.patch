@@ -1,7 +1,7 @@
-From 99fa2c67c54091ccff0353569ce00a87a9afc952 Mon Sep 17 00:00:00 2001
+From ce3f08361cf75dab0005fc9c3b3be44a907a6eae Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 18:32:00 +0800
-Subject: [PATCH 11/14] Emoji picker: section headers stay inside the list
+Subject: [PATCH] Emoji picker: section headers stay inside the list
 
 The picker's emoji list is a scroll container (overflow-y: auto) whose
 section headers are position: sticky with z-index: 1. The Dopame OS page
@@ -13,6 +13,10 @@ repro: a 100 px overflow: auto box with eight 30 px position: relative;
 z-index: 1 children shows all eight; without the z-index, or with the box
 made a stacking context, only the first ones show. The list is now a
 stacking context (isolation: isolate), which changes nothing in browsers.
+
+Regression check: open the emoji picker from the post form: no section
+header is drawn outside the picker (screenshot), and the list still
+scrolls with its headers sticking at the top.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

@@ -1,7 +1,7 @@
-From 9e3044ea569abc9041dc32a99824d180f659a8f0 Mon Sep 17 00:00:00 2001
+From ec6df6db3c64e7ac092ab3c5adb6f68da71b8910 Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 18:31:04 +0800
-Subject: [PATCH 06/14] Setup page: waves drawn without SMIL
+Subject: [PATCH] Setup page: waves drawn without SMIL
 
 The server setup page (first start, create the administrator account)
 draws two green waves at the top of its panel: <path d=""> elements whose
@@ -11,7 +11,7 @@ panel showed a blank band above the title. Each path now starts with the
 first keyframe of its animation as its d attribute: browsers still animate
 it (the animation overrides d), the runtime draws the waves still.
 
-Check: no <path d=""> left in packages/frontend/src.
+Regression check: no <path d=""> left in packages/frontend/src.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

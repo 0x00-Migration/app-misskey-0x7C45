@@ -1,7 +1,7 @@
-From 096a93f799f9d034139d7c70e257c298866ed80d Mon Sep 17 00:00:00 2001
+From 19d1bc353cfb0b84579d744cca1b919fd98d878b Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 17:15:02 +0800
-Subject: [PATCH 2/3] re2: use a RegExp-based stand-in
+Subject: [PATCH] re2: use a RegExp-based stand-in
 
 re2 is a native addon built against Node's V8 ABI (NODE_MODULE_VERSION 137);
 Bun cannot load it, and the backend imports it at start-up, so nothing ran.
@@ -18,6 +18,10 @@ Trade-off: RE2 matches in linear time; RegExp can backtrack exponentially, so
 a catastrophic regex in a user's own mute settings can block the event loop.
 On a local single-user instance the user can only hurt themselves; re2js (a
 pure-JS RE2 port) would restore the guarantee if this ever matters.
+
+Regression check: grep -rl "'re2'" packages/backend/src
+packages/backend/migration finds nothing, and the backend starts under
+Bun.
 ---
  bun.lock                                      | 21 -------------------
  .../1644010796173-convert-hard-mutes.js       |  4 +---

@@ -1,7 +1,7 @@
-From 6e2fc5d0a74eb129a9286a133840f2b22ff8fa42 Mon Sep 17 00:00:00 2001
+From 9eb11727fe1496854c932efbb1f3b69a0feb8863 Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 18:31:24 +0800
-Subject: [PATCH 08/14] File server: fallback images from src/server/assets
+Subject: [PATCH] File server: fallback images from src/server/assets
 
 FileServerService looks for its images (dummy.png, served for
 /files/app-default.jpg and as the ?fallback answer for missing or broken
@@ -11,7 +11,7 @@ packages/backend/src/server/assets. /files/app-default.jpg answered 500 and
 fallback requests 404. The path now points at the directory that has them
 (the Dopame OS package ships it).
 
-Check: fetch('/files/app-default.jpg') in the app page: 500 before, 200
+Regression check: fetch('/files/app-default.jpg') in the app page: 500 before, 200
 after.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

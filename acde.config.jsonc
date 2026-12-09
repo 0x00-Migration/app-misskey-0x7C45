@@ -44,6 +44,7 @@
       "upstream/packages/backend/src/server/assets",
       "upstream/packages/frontend/assets",
       "node_modules/@embedded-postgres/linux-x64/native",
+      "node_modules/@embedded-postgres/linux-x64/LICENSE.md",
       "vendor/valkey/bin",
       "vendor/valkey/COPYING",
       // Misskey's licence (AGPL-3.0) and notices, and the licences of the bundled PostgreSQL, Valkey and libraries

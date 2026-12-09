@@ -25,14 +25,13 @@ if [ ! -e "$up/.git" ]; then
   exit 1
 fi
 
-# The series, in file-name order: $# patches in "$@" at the top level, also kept as patch_1 .. patch_N for the
-# functions (which have their own "$@").
-set -- $(for p in "$root"/patches/*.patch; do if [ -e "$p" ]; then echo "$p"; fi; done)
-n=$#
-i=0
-for p in "$@"; do
-  i=$((i + 1))
-  eval "patch_$i=\$p"
+# The series, in file-name order, as patch_1 .. patch_N (N = $n). The glob expands to one word per file, whatever
+# characters the path holds (no command substitution, no word splitting).
+n=0
+for p in "$root"/patches/*.patch; do
+  [ -e "$p" ] || continue
+  n=$((n + 1))
+  eval "patch_$n=\$p"
 done
 
 tmp=$(mktemp -d)
@@ -70,8 +69,9 @@ case "$cmd" in
     snapshot
     done_n=$(applied_count)
     i=0
-    for p in "$@"; do
+    while [ $i -lt $n ]; do
       i=$((i + 1))
+      eval "p=\$patch_$i"
       name=$(basename "$p")
       if [ $i -le "$done_n" ]; then
         echo "already applied  $name"
@@ -86,8 +86,9 @@ case "$cmd" in
     done_n=$(applied_count)
     status=0
     i=0
-    for p in "$@"; do
+    while [ $i -lt $n ]; do
       i=$((i + 1))
+      eval "p=\$patch_$i"
       name=$(basename "$p")
       if [ $i -le "$done_n" ]; then
         echo "applied          $name"

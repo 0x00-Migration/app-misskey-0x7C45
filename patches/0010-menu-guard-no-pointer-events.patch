@@ -1,7 +1,7 @@
-From ed0fd15694493ccb9a35a43add32f3758bdf1039 Mon Sep 17 00:00:00 2001
+From 6313ee4e065748c48f23e4770446aaedb1d6ef34 Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 18:31:48 +0800
-Subject: [PATCH 10/14] Menus: the submenu guard takes no clicks
+Subject: [PATCH] Menus: the submenu guard takes no clicks
 
 Every MkMenu carries a guard element over its items: absolute, the size of
 the menu, made invisible to the pointer with clip-path (polygon(0 0, 0 0,
@@ -14,6 +14,10 @@ div, and acdev act reported the item as covered). The guard now has
 pointer-events: none, so menus work. The submenu prediction cone is gone
 with it (in browsers too); a submenu still opens on its item and stays
 open while the pointer is on it.
+
+Regression check: in the app, open the account menu and click "Add
+account": the sign-in dialog opens; document.elementFromPoint at a menu
+item gives the item, not the guard.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

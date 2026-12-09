@@ -46,6 +46,7 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 | `0011-emoji-picker-scroll-clip` | 表情选择器的列表 `isolation: isolate` | 页面运行时不把带 `z-index` 的后代裁剪在非层叠上下文的滚动容器里，折叠分组的标题画到了选择器外面 |
 | `0012-post-button-label` | 导航栏「Note」按钮的文字 `display: inline-block` | 页面运行时把定位的行内盒画在定位的 `::before` 下面，按钮只剩铅笔图标 |
 | `0013-single-media-height` | 只有一张图的帖子，图片格子 `max-height: inherit` | 页面运行时不按网格的 `max-height` 重算 `1fr` 行，大图溢出，盖住帖子下面的回复 / 回应按钮 |
+| `0016-about-without-external-images` | About Misskey 页去掉约 65 张外站图片（成员的 GitHub 头像、赞助商标志、赞助者头像），名字和链接保留，赞助商显示名称 | 页面运行时加载外站图片时，对方 keep-alive 不关连接就一直挂着，这一页后面的加载跟着卡住；离线时也白等 |
 
 **原项目自己的问题（迁移中发现）**
 
@@ -60,7 +61,7 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 | 补丁 | 改了什么 | 为什么 |
 |---|---|---|
 | `0007-setup-without-setup-password` | 首次设置页去掉「Initial password for setup」输入框 | 只有运维在配置里写了 `setupPassword` 才有用；配置由本应用生成，从不写它，填了反而报错 |
-| `0014-accessible-names` | 只有图标的按钮 / 链接用提示文字作 `aria-label`；页头标签页、帖子下方按钮（Reply、Renote、Add reaction、Clip、Menu）、关闭按钮、More!、图片的 Menu / Hide 有名字；`MkInput` / `MkTextarea` 用 `aria-labelledby` 关联标签 | 读屏和按角色、名字操作界面（总管、端到端测试）都要靠这些名字。界面看起来没有变化 |
+| `0014-accessible-names` | 没有文字（或文字以提示文字开头）的按钮 / 链接用提示文字作 `aria-label`（按 `textContent` 判断，不触发布局）；页头标签页、帖子下方按钮（Reply、Renote、Add reaction、Clip、Menu）、关闭按钮、More!、图片的 Menu / Hide 有名字；`MkInput` / `MkTextarea` 用 `aria-labelledby` 关联标签 | 读屏和按角色、名字操作界面（总管、端到端测试）都要靠这些名字。界面看起来没有变化 |
 
 ### 适配层（`src/`，不是补丁）
 
@@ -74,8 +75,10 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
   全文搜索用 PostgreSQL 的 `LIKE`（不带 Meilisearch）、`clusterLimit: 1`、关掉按 IP 限流（所有请求都来自本机同一套接字）。每次启动重写，手改会被覆盖。
 - **启动页**（`src/backend/starting.ts`）：运行时只给后端约 10 秒开始监听，Misskey 首次启动（`initdb`、351 个迁移、Nest 启动）本机就要 8～9 秒，
   负载高时 11.5 秒，窗口会停在「Failed to fetch」。现在后端立刻监听，页面先看到一个中英双语的「正在启动」页（HTTP 503，显示当前步骤），它轮询
-  `/api/meta`，Misskey 能应答后自己刷新；Misskey 调 `listen()` 时这个页先让出同一个套接字。60 秒没有进展时页面提示「启动比预期慢」；
-  启动 120 秒后 Misskey 还没监听，后端退出（让运行时重启）。启动途中收到关机信号时，已经启动的服务也会停掉。
+  `/api/meta`，Misskey 应答成功（2xx）后才自己刷新（报错页面不刷新，继续等）；Misskey 调 `listen()` 时这个页先让出同一个套接字。
+  60 秒没有新进展时页面提示「启动比预期慢」，进展恢复后提示消失。启动分阶段计时：启动服务、Misskey 启动到监听，每段各 120 秒，
+  超时后端退出（让运行时重启）；数据库迁移不计时：迁移在一个事务里，中途退出会全部回滚，慢的机器上就会一遍遍从头再来。
+  启动途中收到关机信号时，已经启动的服务也会停掉。
 - **客户端地址**（`src/backend/client-address.ts`）：经 Unix 套接字来的请求没有远端地址，Misskey 写登录记录（IP 列不能为空）时每次登录都出一条
   未处理的 Promise 拒绝；现在这类请求的地址记为 `127.0.0.1`。
 - **关机**（`src/backend/shutdown.ts`）：收到 SIGTERM / SIGINT 时停止监听，进行中的请求最多等 300 ms，再停 Valkey 和 PostgreSQL（最多 1.4 秒），
@@ -111,7 +114,7 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 - 由后端启动，放在自己的进程组里：运行时关窗口时给后端的进程组发 SIGTERM，服务不会被同时杀掉，而是由后端按顺序停（PostgreSQL 用 SIGINT 快速关机，
   Valkey SIGTERM，超时 SIGKILL）。
 - 首次启动在数据目录里 `initdb`（先建在临时目录再改名，中途被杀不会留下半个库）；之后复用。
-- 同一个数据目录只能有一个后端拥有这两个服务：用抽象 Unix 套接字 `\0dopame-services-<数据目录的 sha256>` 当锁，持有者死了内核自动释放。
+- 同一个数据目录只能有一个后端拥有这两个服务：用抽象 Unix 套接字 `\0dopame-services-<数据目录真实路径的 sha256 的前 40 位十六进制>` 当锁，持有者死了内核自动释放。
   第二个后端拿不到锁时连上第一个，复用它的服务；第一个停了或死了，第二个退出，由运行时重启，成为新的拥有者。
 - 上一个后端被 SIGKILL（或崩溃）后留下的 PostgreSQL / Valkey，下一次启动时按「可执行文件 + 工作目录在本数据目录」认出来先停掉，
   再清掉过期的 `postmaster.pid`，然后正常启动（`quality/stability.e2e.ts` 测过）。
@@ -131,6 +134,7 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
    应看到：另一个窗口不用刷新，帖子自动出现在时间线里。
 4. **关注后对方收到通知**
    管理员在 Control Panel > Users 里新建第二个账号 → 在第二个窗口用账号菜单「Add account」登录它 → 打开管理员的主页点 Follow。
+   （自动测试里第二个账号是用 API 建的，第二个窗口靠改页面本地存储里的账号切换过去，没有走「Add account」菜单。）
    应看到：管理员窗口不用刷新就弹出「followed you」，通知列表里也有。
 
 **自动验证：** `e2e/core.e2e.ts` 有 5 个测试，在真实的页面运行时里操作界面，控件只按角色和名字找：
@@ -139,8 +143,8 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 |---|---|
 | `first account becomes admin` | 1（每次用全新的数据目录） |
 | `posts with an image, replies and reacts` | 2（图片经真实的文件选择框上传，并确认图片加载出来） |
-| `timeline updates live in a second window` | 3（第二个窗口登录另一个账号，页面里留的标记在帖子出现后还在 = 没刷新） |
-| `follow notifies the other account` | 4 |
+| `timeline updates live in a second window` | 3（另一个账号用 API 建，第二个窗口通过本地存储切到它；页面里留的标记在帖子出现后还在 = 没刷新） |
+| `follow notifies the other account` | 4（第二个账号同样用 API 建、通过本地存储切换，不经「Add account」菜单；关注按钮在界面里点） |
 | `data survives a full restart` | 数据不丢：帖子、图片、关注在完全退出再打开后都在 |
 
 运行：
@@ -149,7 +153,7 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 bun install --frozen-lockfile   # 第一次会构建原项目，见「安装与使用」
 bun test                        # 适配层和构建的单元测试（会真的启动随包的 PostgreSQL / Valkey，用临时目录）
 scripts/patches.sh check        # 补丁都已打上 / 能按顺序打上
-acdev test e2e/                 # 核心功能的端到端测试，约 4 分钟
+acdev test e2e/                 # 核心功能的端到端测试，约 4.5～5 分钟
 scripts/quality-check.sh        # 稳定性检查，约 13 分钟（见下）
 ```
 
@@ -225,8 +229,9 @@ misskey.yml  每次启动重新生成的 Misskey 配置
   应用开着时的应用内通知（弹出提示、通知列表）照常，靠流式推送。
 - **Passkey（WebAuthn）登录没测过**，登录框里的「Sign in with Passkey」不知道能不能用。
 - **大文件和非图片文件的上传没测过。** 没有带 ffmpeg，视频的缩略图生成、视频探测之类需要 ffmpeg 的功能用不了。
-- **About Misskey 页面会请求外站：** 它显示的贡献者头像来自 `avatars.githubusercontent.com`，在页面运行时里外站加载可能一直挂着；
-  没改，也没在运行时里验证过会不会影响这个页面。其他页面在加载时不请求外站（补丁 `0005`）。
+- **外站内容：** 页面在打开时不加载外站资源（补丁 `0005`、`0016`）。用户主动操作时还会有：帖子里的链接预览，YouTube / Spotify /
+  Twitter 等会嵌入对方的播放器（点了才加载）；`/api-doc` 页面从 `cdn.jsdelivr.net` 加载文档界面。离线或对方不关连接时这些会加载不出来。
+- **敏感图片自动检测（NSFW）没有带：** 这个版本的检测要另外运行 `sensitive-detector` 服务，本应用不带，控制面板里开了也不起作用（没测过）。
 - **只有三种界面语言：** 日语、英语、简体中文（补丁 `0003`）。
 - **正则不再保证线性时间：** 见补丁 `0002`。
 - **菜单的子菜单预测：** 见补丁 `0010`，往子菜单斜着移动鼠标时可能先悬停到途中的选项。
@@ -242,8 +247,8 @@ misskey.yml  每次启动重新生成的 Misskey 配置
   PostgreSQL 预编译包要求 `GLIBC_2.27`。glibc 比构建机旧的系统上 Valkey 可能启动不了。
 - **只在无头环境验证过：** 本机没有 Dopame 桌面和 Dopame OS，所有测试（端到端、稳定性、全新克隆构建后 `acdev install` 再打开）都在 acdev 的
   无头会话里跑（acdev 1.2.3，页面运行时 `acde/1.1.1`），没有在显示器上的窗口里跑过。
-- **〔待更新〕Dopame OS 虚拟机：** 还没在 Dopame OS 虚拟机里装过、打开过（`acdev vm start` 在本机没有 `/dev/vhost-vsock` 权限）。
-  Valkey 的 glibc 在真实 Dopame OS 上能不能用还没确认。
+- **还没在真实的 Dopame OS 虚拟机里跑过：** 开发机上虚拟机起不来（没有 `/dev/vhost-vsock` 权限）。随包的 Valkey 要求 glibc ≥ 2.38
+  （在 Ubuntu 24.04 / glibc 2.39 上构建）。只在本机用 `acdev dev` 和 `acdev install` 测过。
 
 ## 许可证
 
@@ -251,7 +256,8 @@ misskey.yml  每次启动重新生成的 Misskey 配置
   （https://github.com/0x00-Migration/app-misskey-0x7C45 ）就是它的对应源码：原项目固定的提交（`scripts/upstream-commit`）+ `patches/`
   + 构建脚本 `scripts/` + 适配层 `src/`，按「安装与使用」构建就得到同样的包。本仓库的改动同样以 AGPL-3.0 发布。注意：Misskey 的
   「About Misskey」页面默认链接到原项目仓库；要按 AGPL 第 13 条给通过网络使用这个实例的人提供修改后的源码，可以在控制面板里
-  （Control Panel > General 的「Repository URL」）把实例的仓库地址改成本仓库（没测过）。
+  （Control Panel > General 的「Repository URL」）把实例的仓库地址改成本仓库（没测过）。改了以后，每个用户（每份页面存储）打开应用时会弹出
+  一次 Misskey 自己的「源代码可获取」提示（`MkSourceCodeAvailablePopup`），关掉后不再出现。
 - **随包的其他程序**（PostgreSQL 18.7、Valkey 9.0.8 及它们带的库，npm 包 `@embedded-postgres/linux-x64`，以及原项目生产依赖里的
   sharp / libvips、表情图片等）的来源、版本和许可证见 [LICENSE-BUNDLED.md](LICENSE-BUNDLED.md)；这个文件和 `LICENSE`、`COPYING` 都随包带上
   （`backend.files`）。其中 Valkey 从固定的源码包编译：

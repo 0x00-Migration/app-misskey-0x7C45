@@ -1,7 +1,7 @@
-From 4bbba99e8eb9dc4daeca214830e0f36c93d6e461 Mon Sep 17 00:00:00 2001
+From 2bdf92d2836bf52d3ffb0e69bc530b1e25beea88 Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 18:32:16 +0800
-Subject: [PATCH 12/14] Navigation bar: the Note button shows its label
+Subject: [PATCH] Navigation bar: the Note button shows its label
 
 The wide navigation bar's Note button paints its gradient pill in an
 absolutely positioned ::before and lifts the pencil icon (inline-block)
@@ -12,6 +12,9 @@ under the pill: the button showed only the pencil. Minimal repro: a
 button with an absolute ::before background and <span style="position:
 relative">TEXT</span> shows no text; with display: inline-block it does.
 The label is now an inline-block, which looks the same in browsers.
+
+Regression check: with the wide navigation bar, the Note button shows
+"Note" next to the pencil (screenshot).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

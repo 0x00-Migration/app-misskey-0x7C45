@@ -9,7 +9,8 @@
 #     upstream/packages/backend/node_modules (scripts/prune-upstream.ts)
 #   upstream/.dopame-build-stamp             hash of the inputs below; when it matches, the build is skipped
 #
-# Stamp inputs: patches/*.patch, scripts/upstream-commit, this script, scripts/prune-upstream.ts, the Bun version.
+# Stamp inputs: patches/*.patch, scripts/patches.sh, scripts/upstream-commit, this script, scripts/prune-upstream.ts,
+# the Bun version.
 # Bun only (no Node, no pnpm): every build tool runs under `bun --bun`.
 # MISSKEY_SKIP_UPSTREAM_BUILD=1 skips everything.
 set -eu
@@ -53,7 +54,7 @@ sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum 
 inputs_hash() {
   (
     cd "$root"
-    for f in patches/*.patch scripts/upstream-commit scripts/build-upstream.sh scripts/prune-upstream.ts; do
+    for f in patches/*.patch scripts/patches.sh scripts/upstream-commit scripts/build-upstream.sh scripts/prune-upstream.ts; do
       [ -e "$f" ] || continue
       echo "== $f"
       cat "$f"

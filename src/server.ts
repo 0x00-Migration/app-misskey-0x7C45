@@ -11,7 +11,7 @@ import { importAtRuntime, runMigrations } from './backend/migrate';
 import { dataDir, pgBinDir, upstreamRoot, valkeyBin } from './backend/paths';
 import { startServices, type Services } from './backend/services';
 import { closeServer, makeShutdown, type ClosableServer } from './backend/shutdown';
-import { startingServer, startupDeadline, type StartingServer } from './backend/starting';
+import { startingServer, startupPhaseDeadline, type StartingServer } from './backend/starting';
 
 // Requests in flight get this long to finish on shutdown, the services at most SERVICES_STOP_MS before SIGKILL
 // (services.stop() returns within it + 0.4 s); the whole shutdown at most SHUTDOWN_LIMIT_MS (the runtime sends SIGKILL
@@ -19,9 +19,12 @@ import { startingServer, startupDeadline, type StartingServer } from './backend/
 const DRAIN_MS = 300;
 const SERVICES_STOP_MS = 1000;
 const SHUTDOWN_LIMIT_MS = 2700;
-// Misskey must listen within this long after the backend started (first start: 8–12 s here). A start that hangs
-// (a service that never answers, a migration stuck on a lock) ends the backend with exit code 1 instead of leaving
-// the window on the starting page: the runtime then restarts it, or reports it after repeated crashes.
+// Each phase of the start but the migrations must finish within this long (the whole first start: 8–12 s here): the
+// services' start, then Misskey's boot until it listens, each with a fresh limit. A phase that hangs (a service that
+// never answers, a boot that never listens) ends the backend with exit code 1 instead of leaving the window on the
+// starting page: the runtime then restarts it, or reports it after repeated crashes. The migrations have no deadline:
+// they run in one transaction, so a backend ended in the middle would roll them all back and begin again on the next
+// start, forever on a machine that needs longer; the starting page shows the phase meanwhile.
 const STARTUP_LIMIT_MS = Number(process.env.MISSKEY_STARTUP_LIMIT_MS ?? 120_000);
 
 let services: Services | undefined;
@@ -158,12 +161,13 @@ async function main() {
 	// Listen at once: the window gets a "starting" page instead of a failed load while the services start, the
 	// migrations run and Misskey boots.
 	starting = startingServer(s => s.listen(port));
-	const startedInTime = startupDeadline(STARTUP_LIMIT_MS, () => {
+	const deadline = startupPhaseDeadline(STARTUP_LIMIT_MS, phase => {
 		if (shutdown.started || server?.listening) return;
-		console.error(`[misskey] Misskey did not listen within ${STARTUP_LIMIT_MS / 1000} s of the backend's start; exiting so the runtime restarts it`);
+		console.error(`[misskey] start: ${phase} did not finish within ${STARTUP_LIMIT_MS / 1000} s; exiting so the runtime restarts the backend`);
 		void shutdown('start timed out', 1);
 	});
 
+	deadline.arm('starting PostgreSQL and Valkey');
 	starting.setPhase('PostgreSQL / Valkey…');
 	servicesStart = startServices({
 		dataDir: dir,
@@ -201,14 +205,16 @@ async function main() {
 
 	const backend = join(upstreamRoot(), 'packages', 'backend');
 	starting?.setPhase('数据库迁移 / database migrations…');
+	deadline.pause();
 	await runMigrations(backend);
 	if (shutdown.started) return;
+	deadline.arm('Misskey\'s boot');
 	starting?.setPhase('Misskey…');
 	// built/entry.js runs Misskey's boot (masterMain) at load: it resolves once the server listens and the job queue
 	// has started. On a failed listen or a bad config Misskey itself exits 1.
 	await capturingListen(() => withoutNewListeners(() => importAtRuntime(backend, 'built', 'entry.js')));
 	if (!server) console.error('[misskey] upstream did not listen on an http.Server; shutdown will not drain requests');
-	startedInTime();
+	deadline.pause();
 }
 
 try {

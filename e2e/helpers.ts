@@ -119,13 +119,18 @@ export async function waitPastStarting(app: AppWindow, timeoutMs = 180_000): Pro
 export async function withApp(home: string, body: (session: AppSession) => Promise<void>,
   env: Record<string, string> = {}, dirs?: string[]): Promise<void> {
   const session = await launchApp(home, env, dirs);
+  let failed = false;
   try {
     await body(session);
   } catch (error) {
+    failed = true;
     await keepEvidence(session);
     throw error;
   } finally {
-    await session.close();
+    // After a failure, a failing close (e.g. saveLog finding no log) is reported but must not replace the test's own
+    // error; after a pass, it fails the test.
+    if (failed) await session.close().catch(closing => console.error(`closing the failed session: ${closing}`));
+    else await session.close();
   }
 }
 

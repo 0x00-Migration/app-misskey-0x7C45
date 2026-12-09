@@ -1,7 +1,7 @@
-From 1a6d0564eb00fcb9a8e5edd464efdd99199be6dd Mon Sep 17 00:00:00 2001
+From 6ef5954dd3240f681977313fc710cf71e7fd58cc Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 17:14:19 +0800
-Subject: [PATCH 1/3] Bun lockfile: install with bun install --frozen-lockfile
+Subject: [PATCH] Bun lockfile: install with bun install --frozen-lockfile
 
 The app is built with Bun only (no Node, no pnpm). bun install can migrate
 pnpm-lock.yaml by itself, but that takes about 2 minutes, rewrites
@@ -19,6 +19,9 @@ of that migration instead, so every build installs exactly these versions:
   package.json (Bun does not support the two "-" removals and only warns),
   and trustedDependencies v-code-diff: its postinstall selects the Vue 3
   build, without it vite cannot resolve "v-code-diff".
+
+Regression check: bun install --frozen-lockfile in upstream/ succeeds
+without changing bun.lock (scripts/build-upstream.sh, every CI run).
 ---
  bun.lock     | 4254 ++++++++++++++++++++++++++++++++++++++++++++++++++
  package.json |   13 +-

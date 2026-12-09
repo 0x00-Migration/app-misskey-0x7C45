@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configYaml, misskeyConfig, writeConfig } from '../src/backend/config';
@@ -53,5 +53,17 @@ describe('misskey.yml', () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 		expect(logged).toEqual([]);
+	});
+
+	test('writeConfig makes an existing, readable misskey.yml private again', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'mk-config-'));
+		try {
+			writeFileSync(join(dir, 'misskey.yml'), 'old', { mode: 0o644 });
+			chmodSync(join(dir, 'misskey.yml'), 0o644);
+			const file = writeConfig({ ...opts, dataDir: dir });
+			expect(statSync(file).mode & 0o777).toBe(0o600);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

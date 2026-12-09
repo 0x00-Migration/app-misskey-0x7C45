@@ -3,7 +3,7 @@
 // MISSKEY_CONFIG_YML (an absolute path is used as is).
 //
 // Values are written as JSON scalars, which YAML reads as the same values, so no quoting rules apply.
-import { writeFileSync } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface ConfigOptions {
@@ -59,5 +59,7 @@ export function configYaml(o: ConfigOptions): string {
 export function writeConfig(o: ConfigOptions): string {
 	const file = join(o.dataDir, CONFIG_FILE);
 	writeFileSync(file, configYaml(o), { mode: 0o600 });
+	// mode applies only when the file is created: one left by an older version (or changed by hand) is made private too.
+	chmodSync(file, 0o600);
 	return file;
 }

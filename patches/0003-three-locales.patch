@@ -1,7 +1,7 @@
-From 6a49509021694d9f701df32208f8d76c52929a61 Mon Sep 17 00:00:00 2001
+From 474f1738cac9a72f2407af08b98fddac7f1c0f5c Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 17:15:59 +0800
-Subject: [PATCH 3/3] Build only three languages: ja-JP, en-US, zh-CN
+Subject: [PATCH] Build only three languages: ja-JP, en-US, zh-CN
 
 The frontend locale inliner writes a full copy of the frontend bundle per
 language (about 7 MB each): with all 28 languages built/_frontend_vite_ was
@@ -11,8 +11,12 @@ locale JSON files, so trimming it there trims all of them.
 
 Kept: ja-JP (the source every other language falls back to), en-US and
 zh-CN. The boot loader is unchanged: it uses the browser's language when it
-is one of these (or its primary subtag matches), otherwise en-US. A user who
-had picked another language gets en-US.
+is one of these, or when the browser gives a bare language ("zh", "ja") that
+one of them starts with; otherwise en-US (zh-TW and zh-HK get en-US, not
+zh-CN). A user who had picked another language gets en-US.
+
+Regression check: built/_frontend_vite_ has the en-US, ja-JP and zh-CN
+directories and no other language (scripts/build-upstream.sh logs them).
 ---
  packages/i18n/src/const.ts | 28 +++-------------------------
  packages/i18n/src/index.ts |  1 -

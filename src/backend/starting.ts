@@ -6,7 +6,8 @@
 // upgrades are refused; once Misskey is ready to listen, this server closes and Misskey takes the same socket.
 //
 // The page never waits silently: when the phase has not changed for NO_PROGRESS_MS, or the backend cannot be reached
-// (it exited; the runtime restarts it), it says so. src/server.ts also gives the whole start a deadline.
+// (it exited; the runtime restarts it), it says so (and takes the notice back once a new phase shows). src/server.ts
+// also gives the start deadlines (startupPhaseDeadline), except for the database migrations.
 import http from 'node:http';
 import type { Socket } from 'node:net';
 
@@ -33,20 +34,27 @@ p{margin:0 0 4px;opacity:.75}
 <p id="slow">启动比预期慢。如果一直没有完成，请退出 Misskey 再打开。 / This is taking longer than expected. If it does not finish, quit Misskey and open it again.</p>
 </main>
 <script>
-// Reload only once Misskey answers (not this placeholder's 503): a request that fails meanwhile (the moment the socket
-// passes to Misskey, or a backend the runtime is restarting) is tried again, instead of a reload landing on the
-// runtime's error page. No new phase for ${NO_PROGRESS_MS / 1000} s, or no answer at all for as long: the notice shows.
+// Reload only once Misskey answers the probe with success (2xx; a redirect is followed): not this placeholder's 503, and
+// not an error page either. A request that fails or errs meanwhile (the moment the socket passes to Misskey, or a
+// backend the runtime is restarting) is tried again, instead of a reload landing on the runtime's error page. No new
+// phase for ${NO_PROGRESS_MS / 1000} s, or no answer at all for as long: the notice shows; a new phase hides it again.
 (function () {
   var phase = '', changed = Date.now();
   function show(text) {
-    if (text !== phase) { phase = text; changed = Date.now(); document.getElementById('phase').textContent = text; }
-    if (Date.now() - changed > ${NO_PROGRESS_MS}) document.getElementById('slow').style.display = 'block';
+    var slow = document.getElementById('slow');
+    if (text !== phase) {
+      phase = text; changed = Date.now();
+      document.getElementById('phase').textContent = text;
+      slow.style.display = 'none';
+    }
+    if (Date.now() - changed > ${NO_PROGRESS_MS}) slow.style.display = 'block';
   }
   (function poll() {
     setTimeout(function () {
       fetch('/api/meta', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', cache: 'no-store' })
         .then(function (r) {
-          if (r.status !== 503) return location.reload();
+          if (r.status >= 200 && r.status < 400) return location.reload();
+          if (r.status !== 503) { show(phase); return poll(); }
           return r.json().then(function (j) { show((j && j.error && j.error.phase) || ''); }, function () { show(phase); })
             .then(poll);
         }, function () { show(phase); poll(); });
@@ -119,4 +127,25 @@ export function startupDeadline(limitMs: number, onTimeout: () => void): () => v
 	const timer = setTimeout(onTimeout, limitMs);
 	timer.unref();
 	return () => clearTimeout(timer);
+}
+
+// One deadline per phase of the start (src/server.ts): arm(phase) starts a fresh limitMs for that phase (cancelling the
+// previous one), pause() runs without a deadline (the database migrations: they run in one transaction, so ending the
+// backend in the middle would roll them all back, and the next start would begin again, forever on a machine that needs
+// longer than the limit). onTimeout gets the phase that ran out.
+export function startupPhaseDeadline(limitMs: number, onTimeout: (phase: string) => void): {
+	arm(phase: string): void;
+	pause(): void;
+} {
+	let cancel: (() => void) | undefined;
+	return {
+		arm(phase) {
+			cancel?.();
+			cancel = startupDeadline(limitMs, () => onTimeout(phase));
+		},
+		pause() {
+			cancel?.();
+			cancel = undefined;
+		},
+	};
 }

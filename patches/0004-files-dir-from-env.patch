@@ -1,7 +1,7 @@
-From 9233c87c51262d9cc88bc8dc3280256d3252b2bd Mon Sep 17 00:00:00 2001
+From e68d26236895971e2d9942d488d7f28dde10795a Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 17:52:01 +0800
-Subject: [PATCH 4/5] Uploaded files: MISSKEY_FILES_DIR sets their directory
+Subject: [PATCH] Uploaded files: MISSKEY_FILES_DIR sets their directory
 
 InternalStorageService keeps uploaded drive files (and their thumbnails and
 webpublic versions) in <rootDir>/files, inside the install directory. In a

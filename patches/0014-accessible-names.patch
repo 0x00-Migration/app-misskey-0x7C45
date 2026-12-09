@@ -1,4 +1,4 @@
-From ac06f54d708d1f13e4551dd0af3c40341f7381e4 Mon Sep 17 00:00:00 2001
+From 0a8005ad0f711f1bd1ecfb32637652f631720003 Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 18:33:54 +0800
 Subject: [PATCH] Accessible names for icon-only controls and labelled fields
@@ -10,10 +10,14 @@ navigation bar, the post form's tools, page header tabs and actions),
 the note footer (reply, renote, reaction, clip, menu), close buttons,
 and every MkInput / MkTextarea (their label is a <div>, not a <label>).
 
-- v-tooltip: a <button> or <a> without text gets the tooltip text as
-  aria-label (taken back when it shows text of its own). This names the
-  collapsed navigation, the post form tools, page header tabs and
-  actions, window buttons and the like in one place.
+- v-tooltip: a <button> or <a> whose text (textContent) is empty or
+  starts with the tooltip text gets the tooltip text as aria-label (taken
+  back when its text changes to something else). The check reads
+  textContent, which is cheap on every update and the same whether CSS
+  hides the text or not (the collapsed navigation bar hides its labels
+  with display: none). This names the collapsed navigation, the post form
+  tools, page header tabs and actions, window buttons and the like in one
+  place.
 - MkPageHeader tabs: labelled with their title (an inactive tab hides
   it after a transition, which the tooltip rule does not see).
 - MkNote, MkNoteDetailed: footer buttons labelled Reply, Renote, Add
@@ -25,20 +29,24 @@ and every MkInput / MkTextarea (their label is a <div>, not a <label>).
 
 No visible change.
 
+Regression check: the e2e flows find every control by role and name
+(the collapsed navigation bar, post form tools, note footer, Close
+buttons, labelled fields); no visible change in screenshots.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  packages/frontend/src/components/MkInfo.vue   |  3 ++-
- packages/frontend/src/components/MkInput.vue  |  9 ++++++--
- .../frontend/src/components/MkMediaImage.vue  |  4 ++--
+ packages/frontend/src/components/MkInput.vue  |  9 +++++--
+ .../frontend/src/components/MkMediaImage.vue  |  4 +--
  .../frontend/src/components/MkModalWindow.vue |  2 +-
- packages/frontend/src/components/MkNote.vue   | 11 +++++-----
- .../src/components/MkNoteDetailed.vue         | 11 +++++-----
+ packages/frontend/src/components/MkNote.vue   | 11 ++++----
+ .../src/components/MkNoteDetailed.vue         | 11 ++++----
  .../frontend/src/components/MkPostForm.vue    |  2 +-
- .../frontend/src/components/MkTextarea.vue    |  9 ++++++--
+ .../frontend/src/components/MkTextarea.vue    |  9 +++++--
  .../components/global/MkPageHeader.tabs.vue   |  1 +
- packages/frontend/src/directives/tooltip.ts   | 22 +++++++++++++++++++
+ packages/frontend/src/directives/tooltip.ts   | 25 +++++++++++++++++++
  packages/frontend/src/ui/_common_/navbar.vue  |  2 +-
- 11 files changed, 56 insertions(+), 20 deletions(-)
+ 11 files changed, 59 insertions(+), 20 deletions(-)
 
 diff --git a/packages/frontend/src/components/MkInfo.vue b/packages/frontend/src/components/MkInfo.vue
 index a59f6b8..9240957 100644
@@ -282,23 +290,26 @@ index 857fd3d..b44708b 100644
  				[$style.active]: t.key != null && t.key === props.tab,
  				[$style.animate]: prefer.s.animation
 diff --git a/packages/frontend/src/directives/tooltip.ts b/packages/frontend/src/directives/tooltip.ts
-index 1a56cc7..e20116d 100644
+index 1a56cc7..c028ed3 100644
 --- a/packages/frontend/src/directives/tooltip.ts
 +++ b/packages/frontend/src/directives/tooltip.ts
-@@ -27,6 +27,26 @@ type TooltipDirectiveState = {
+@@ -27,6 +27,29 @@ type TooltipDirectiveState = {
  
  const states = new WeakMap<HTMLElement, TooltipDirectiveState>();
  
 +// Icon-only buttons and links (an icon and a tooltip, no visible text: the collapsed navigation bar hides its labels)
-+// have no accessible name. Give them the tooltip's text as aria-label, and take it back once the element shows text of
-+// its own (or the tooltip has none). innerText leaves out hidden text. (Text hidden later by a transition is not seen
-+// here: page header tabs label themselves.)
++// have no accessible name. Give them the tooltip's text as aria-label when they have no text of their own, or when
++// their text starts with the tooltip's (a label that CSS may hide, as in the collapsed navigation bar, plus perhaps an
++// unread counter: the name is the label either way); take it back otherwise, or when the tooltip has none.
++// textContent, not innerText: this runs on every update of the element and must not force a layout, and the result
++// must not depend on what is visible at that moment. (Page header tabs label themselves.)
 +const labelledByTooltip = new WeakSet<HTMLElement>();
 +
 +function labelFromTooltip(el: HTMLElement, text: string | null | undefined) {
 +	if (el.tagName !== 'BUTTON' && el.tagName !== 'A') return;
-+	const iconOnly = (el.innerText ?? el.textContent ?? '').trim() === '';
-+	if (iconOnly && typeof text === 'string' && text !== '') {
++	if (typeof text !== 'string' || text === '') text = null;
++	const own = (el.textContent ?? '').trim();
++	if (text != null && (own === '' || own.startsWith(text.trim()))) {
 +		if (labelledByTooltip.has(el) || !el.hasAttribute('aria-label')) {
 +			el.setAttribute('aria-label', text);
 +			labelledByTooltip.add(el);
@@ -312,7 +323,7 @@ index 1a56cc7..e20116d 100644
  type TooltipDirectiveModifiers = 'left' | 'right' | 'top' | 'bottom' | 'mfm' | 'noDelay';
  type TooltipDirectiveArg = 'dialog';
  
-@@ -114,12 +134,14 @@ export const tooltipDirective = {
+@@ -114,12 +137,14 @@ export const tooltipDirective = {
  		}, { passive: true, signal: state.abortController.signal });
  
  		states.set(el, state);

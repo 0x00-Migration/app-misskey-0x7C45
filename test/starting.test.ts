@@ -3,7 +3,9 @@ import http from 'node:http';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NO_PROGRESS_MS, STARTING_HTML, STARTING_MARKER, startingServer, startupDeadline, type StartingServer } from '../src/backend/starting';
+import {
+	NO_PROGRESS_MS, STARTING_HTML, STARTING_MARKER, startingServer, startupDeadline, startupPhaseDeadline, type StartingServer,
+} from '../src/backend/starting';
 
 let dir = '';
 let running: StartingServer | undefined;
@@ -50,6 +52,57 @@ describe('starting server', () => {
 		expect(STARTING_HTML).not.toContain('half a minute');
 	});
 
+	test('the page reloads only on a 2xx/3xx answer, and a new phase hides the notice', async () => {
+		const script = STARTING_HTML.slice(STARTING_HTML.indexOf('<script>') + 8, STARTING_HTML.indexOf('</script>'));
+		const els: Record<string, { textContent: string; style: { display: string } }> = {
+			phase: { textContent: '', style: { display: '' } },
+			slow: { textContent: '', style: { display: 'none' } },
+		};
+		let now = 0;
+		let reloads = 0;
+		const timers: (() => void)[] = [];
+		const answers: (() => Promise<unknown>)[] = [];
+		const answer = (status: number, phase?: string) => answers.push(async () => ({
+			status,
+			json: async () => ({ error: { phase } }),
+		}));
+		new Function('document', 'fetch', 'location', 'setTimeout', 'Date', script)(
+			{ getElementById: (id: string) => els[id] },
+			() => (answers.shift() ?? (() => Promise.reject(new Error('down'))))(),
+			{ reload: () => reloads++ },
+			(fn: () => void) => timers.push(fn),
+			{ now: () => now },
+		);
+		const tick = async () => {
+			timers.shift()!();
+			for (let i = 0; i < 10; i++) await Promise.resolve();
+		};
+		answer(503, 'database migrations');
+		await tick();
+		expect(els.phase.textContent).toBe('database migrations');
+		// No new phase for longer than NO_PROGRESS_MS: the notice shows.
+		now = NO_PROGRESS_MS + 1;
+		answer(503, 'database migrations');
+		await tick();
+		expect(els.slow.style.display).toBe('block');
+		// An error page (Misskey answering 500, a proxy's 502): no reload, keep polling.
+		answer(500);
+		await tick();
+		answer(502);
+		await tick();
+		expect(reloads).toBe(0);
+		// Progress again: the notice goes away.
+		answer(503, 'Misskey…');
+		await tick();
+		expect(els.phase.textContent).toBe('Misskey…');
+		expect(els.slow.style.display).toBe('none');
+		// Misskey answers: reload.
+		answer(200);
+		await tick();
+		expect(reloads).toBe(1);
+		expect(timers).toHaveLength(0);
+	});
+
 	test('a failed bind is no uncaught error and close still resolves', async () => {
 		dir = mkdtempSync(join(tmpdir(), 'mk-starting-'));
 		const s = startingServer(server => server.listen(join(dir, 'missing', 'x.sock')));
@@ -94,5 +147,34 @@ describe('startup deadline', () => {
 		cancel();
 		await new Promise(r => setTimeout(r, 150));
 		expect(fired).toBe(1);
+	});
+});
+
+describe('startup phase deadline', () => {
+	test('a pause (the migrations) stops the clock, and a re-armed phase gets the whole limit again', async () => {
+		const timedOut: string[] = [];
+		const deadline = startupPhaseDeadline(80, phase => timedOut.push(phase));
+		deadline.arm('services');
+		await new Promise(r => setTimeout(r, 50));
+		deadline.pause();
+		// Migrations far longer than the limit: nothing fires.
+		await new Promise(r => setTimeout(r, 200));
+		expect(timedOut).toEqual([]);
+		deadline.arm('boot');
+		await new Promise(r => setTimeout(r, 50));
+		// 50 ms into the boot phase (100+ ms after the first arm): still within its own limit.
+		expect(timedOut).toEqual([]);
+		await new Promise(r => setTimeout(r, 100));
+		expect(timedOut).toEqual(['boot']);
+	});
+
+	test('arm replaces the previous phase deadline; pause at the end cancels it', async () => {
+		const timedOut: string[] = [];
+		const deadline = startupPhaseDeadline(50, phase => timedOut.push(phase));
+		deadline.arm('a');
+		deadline.arm('b');
+		deadline.pause();
+		await new Promise(r => setTimeout(r, 120));
+		expect(timedOut).toEqual([]);
 	});
 });

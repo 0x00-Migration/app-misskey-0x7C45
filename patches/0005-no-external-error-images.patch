@@ -1,7 +1,7 @@
-From 1f2c2ad310294ceb592be14e865eec40afe60ff6 Mon Sep 17 00:00:00 2001
+From 59b04268532bee7f6d3af7fc2f8e7a75f33d4882 Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Wed, 9 Dec 2026 17:52:13 +0800
-Subject: [PATCH 5/5] Initial HTML: no prefetch of error/info images from
+Subject: [PATCH] Initial HTML: no prefetch of error/info images from
  xn--931a.moe
 
 HtmlTemplateService falls back to https://xn--931a.moe/assets/{error,info,

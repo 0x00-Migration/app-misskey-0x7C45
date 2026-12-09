@@ -1,0 +1,98 @@
+From 1f2c2ad310294ceb592be14e865eec40afe60ff6 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 17:52:13 +0800
+Subject: [PATCH 5/5] Initial HTML: no prefetch of error/info images from
+ xn--931a.moe
+
+HtmlTemplateService falls back to https://xn--931a.moe/assets/{error,info,
+not-found}.jpg when the instance has no images of its own, and base.tsx
+turns them into <link rel="prefetch"> in every page. The Dopame page
+runtime loads cross-origin images only once the server closes the
+connection, so a keep-alive host stalls the page's later loads, and an
+offline machine waits for nothing.
+
+The defaults are only used for these prefetch links: the client reads the
+images from the meta JSON (MetaEntityService), which carries the
+instance's own values, null when unset, and shows no image then. So the
+defaults are dropped; set images still prefetch.
+
+Regression check: no 'xn--931a.moe/assets' in packages/backend/built/*.js,
+and GET / has no <link rel="prefetch"> to another host.
+---
+ packages/backend/src/server/web/HtmlTemplateService.ts | 6 +++---
+ packages/backend/src/server/web/views/_.ts             | 6 +++---
+ packages/backend/src/server/web/views/base-embed.tsx   | 6 +++---
+ packages/backend/src/server/web/views/base.tsx         | 6 +++---
+ 4 files changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/packages/backend/src/server/web/HtmlTemplateService.ts b/packages/backend/src/server/web/HtmlTemplateService.ts
+index 2859b2b..345b0b3 100644
+--- a/packages/backend/src/server/web/HtmlTemplateService.ts
++++ b/packages/backend/src/server/web/HtmlTemplateService.ts
+@@ -161,9 +161,9 @@ export class HtmlTemplateService {
+ 			icon: this.meta.iconUrl,
+ 			appleTouchIcon: this.meta.app512IconUrl,
+ 			themeColor: this.meta.themeColor,
+-			serverErrorImageUrl: this.meta.serverErrorImageUrl ?? 'https://xn--931a.moe/assets/error.jpg',
+-			infoImageUrl: this.meta.infoImageUrl ?? 'https://xn--931a.moe/assets/info.jpg',
+-			notFoundImageUrl: this.meta.notFoundImageUrl ?? 'https://xn--931a.moe/assets/not-found.jpg',
++			serverErrorImageUrl: this.meta.serverErrorImageUrl,
++			infoImageUrl: this.meta.infoImageUrl,
++			notFoundImageUrl: this.meta.notFoundImageUrl,
+ 			instanceUrl: this.config.url,
+ 			metaJson: htmlSafeJsonStringify(await this.metaEntityService.packDetailed(this.meta)),
+ 			now: Date.now(),
+diff --git a/packages/backend/src/server/web/views/_.ts b/packages/backend/src/server/web/views/_.ts
+index f9b290b..2ae5c68 100644
+--- a/packages/backend/src/server/web/views/_.ts
++++ b/packages/backend/src/server/web/views/_.ts
+@@ -36,9 +36,9 @@ export type CommonData = MinimumCommonData & {
+ 	icon: string | null;
+ 	appleTouchIcon: string | null;
+ 	themeColor: string | null;
+-	serverErrorImageUrl: string;
+-	infoImageUrl: string;
+-	notFoundImageUrl: string;
++	serverErrorImageUrl: string | null;
++	infoImageUrl: string | null;
++	notFoundImageUrl: string | null;
+ 	instanceUrl: string;
+ 	now: number;
+ 	federationEnabled: boolean;
+diff --git a/packages/backend/src/server/web/views/base-embed.tsx b/packages/backend/src/server/web/views/base-embed.tsx
+index a656bb2..ac9e4f2 100644
+--- a/packages/backend/src/server/web/views/base-embed.tsx
++++ b/packages/backend/src/server/web/views/base-embed.tsx
+@@ -13,9 +13,9 @@ export function BaseEmbed(props: PropsWithChildren<CommonProps<{
+ 	noindex?: boolean;
+ 	desc?: string;
+ 	img?: string;
+-	serverErrorImageUrl?: string;
+-	infoImageUrl?: string;
+-	notFoundImageUrl?: string;
++	serverErrorImageUrl?: string | null;
++	infoImageUrl?: string | null;
++	notFoundImageUrl?: string | null;
+ 	metaJson?: string;
+ 	embedCtxJson?: string;
+ 
+diff --git a/packages/backend/src/server/web/views/base.tsx b/packages/backend/src/server/web/views/base.tsx
+index 828ceca..ed7e2b6 100644
+--- a/packages/backend/src/server/web/views/base.tsx
++++ b/packages/backend/src/server/web/views/base.tsx
+@@ -13,9 +13,9 @@ export function Layout(props: PropsWithChildren<CommonProps<{
+ 	noindex?: boolean;
+ 	desc?: string;
+ 	img?: string;
+-	serverErrorImageUrl?: string;
+-	infoImageUrl?: string;
+-	notFoundImageUrl?: string;
++	serverErrorImageUrl?: string | null;
++	infoImageUrl?: string | null;
++	notFoundImageUrl?: string | null;
+ 	metaJson?: string;
+ 	clientCtxJson?: string;
+ 
+-- 
+2.53.0
+

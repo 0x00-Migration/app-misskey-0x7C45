@@ -150,7 +150,7 @@ if command -v ldd >/dev/null 2>&1; then
   if [ "$nf" = 0 ]; then pass "(f) postgres: every library found (postinstall symlinks)"; else fail "(f) postgres: $nf libraries not found"; fi
 fi
 
-# (k) vendor/public (scripts/public-files.sh): the built frontend as the app's own files, every file of
+# (k1, k2) vendor/public (scripts/public-files.sh): the built frontend as the app's own files, every file of
 # upstream/built/_frontend_vite_ and _frontend_embed_vite_ at vite/ and embed_vite/, and the boot loader's entry there
 pub="$x/vendor/public"
 for pair in vite:_frontend_vite_ embed_vite:_frontend_embed_vite_; do
@@ -158,12 +158,12 @@ for pair in vite:_frontend_vite_ embed_vite:_frontend_embed_vite_; do
   n_src=$(find "$u/built/$src" -type f 2>/dev/null | wc -l)
   n_pub=$(find "$pub/$d" -type f 2>/dev/null | wc -l)
   if [ "$n_src" -gt 0 ] && [ "$n_src" = "$n_pub" ] && [ -s "$pub/$d/manifest.json" ]; then
-    pass "(k) vendor/public/$d: $n_pub files, as upstream/built/$src"
-  else fail "(k) vendor/public/$d: $n_pub files, upstream/built/$src: $n_src (manifest.json: $([ -s "$pub/$d/manifest.json" ] && echo yes || echo no))"; fi
+    pass "(k1) vendor/public/$d: $n_pub files, as upstream/built/$src"
+  else fail "(k1) vendor/public/$d: $n_pub files, upstream/built/$src: $n_src (manifest.json: $([ -s "$pub/$d/manifest.json" ] && echo yes || echo no))"; fi
 done
 boot=$(grep -A1 '"src/_boot_.ts": {' "$pub/vite/manifest.json" 2>/dev/null | sed -n 's/.*"file": *"\([^"]*\)".*/\1/p')
-if [ -n "$boot" ] && [ -s "$pub/vite/$boot" ]; then pass "(k) the boot loader's entry vendor/public/vite/$boot exists"
-else fail "(k) the boot loader's entry ('$boot', src/_boot_.ts in the manifest) is missing in vendor/public/vite"; fi
+if [ -n "$boot" ] && [ -s "$pub/vite/$boot" ]; then pass "(k2) the boot loader's entry vendor/public/vite/$boot exists"
+else fail "(k2) the boot loader's entry ('$boot', src/_boot_.ts in the manifest) is missing in vendor/public/vite"; fi
 
 # (g) second run is a no-op
 for m in 'build-upstream: up to date' 'valkey: up to date'; do
@@ -183,12 +183,12 @@ if [ -z "$st" ]; then pass "(i) clone has no changes outside upstream/"; else fa
 # (j) acdev build
 if (cd "$x" && acdev build) > "$work/acdev-build.log" 2>&1; then pass "(j) acdev build: $(tail -n 1 "$work/acdev-build.log")"
 else fail "(j) acdev build failed:"; tail -n 20 "$work/acdev-build.log"; fi
-# (k) the package carries vendor/public as its web files
+# (k3) the package carries vendor/public as its web files
 n_web=$(find "$x/.acde/web" -type f 2>/dev/null | wc -l)
 n_pubs=$(find "$pub" -type f 2>/dev/null | wc -l)
 if [ "$n_pubs" -gt 0 ] && [ "$n_web" -ge "$n_pubs" ] && [ -s "$x/.acde/web/vite/manifest.json" ]; then
-  pass "(k) package web/: $n_web files (vendor/public: $n_pubs)"
-else fail "(k) package web/: $n_web files, vendor/public: $n_pubs"; fi
+  pass "(k3) package web/: $n_web files (vendor/public: $n_pubs)"
+else fail "(k3) package web/: $n_web files, vendor/public: $n_pubs"; fi
 
 echo "shipped sizes: upstream/built $(du -sh "$u/built" 2>/dev/null | cut -f1), backend/built $(du -sh "$be/built" 2>/dev/null | cut -f1), upstream node_modules $(du -sh "$u/node_modules" 2>/dev/null | cut -f1), postgres native $(du -sh "$pg/.." 2>/dev/null | cut -f1), valkey-server $(du -sh "$vk" 2>/dev/null | cut -f1)"
 

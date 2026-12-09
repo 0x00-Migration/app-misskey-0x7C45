@@ -61,6 +61,28 @@ services_under() {
 
 ERRORS='[Uu]nhandled|[Uu]ncaught|Error:|ERROR:'
 
+# The log checks must not pass on missing logs: every app session of the run saved its log (e2e/helpers.ts; it throws
+# on an empty or unreadable log), there are as many as the tests open, and each shows the backend started.
+sessions_ok() { # $1 = logs dir, $2 = expected sessions, $3 = label
+  _n=$(find "$1" -name '*.log' 2>/dev/null | wc -l)
+  _started=0
+  for _f in "$1"/*.log; do
+    [ -f "$_f" ] && grep -q '\[misskey#backend\] started' "$_f" && _started=$((_started + 1))
+  done
+  if [ "$_n" = "$2" ] && [ "$_started" = "$2" ]; then pass "$3: $_n app session logs, each with \"[misskey#backend] started\""
+  else fail "$3: $_n app session logs ($2 expected), $_started with \"[misskey#backend] started\""; fi
+}
+
+# The error scans of one run's logs.
+scan_logs() { # $1 = logs dir, $2 = label
+  _hits=$(backend_lines "$1" "$ERRORS")
+  if [ -z "$_hits" ]; then pass "$2: no unhandled/uncaught/Error:/ERROR: line in the backend logs"
+  else fail "$2: backend logs name errors:"; echo "$_hits" | cut -c1-300 | head -n 20; fi
+  _hits=$(page_errors "$1")
+  if [ -z "$_hits" ]; then pass "$2: no page error"
+  else fail "$2: page errors:"; echo "$_hits" | cut -c1-300 | head -n 20; fi
+}
+
 for n in 1 2; do
   t0=$(date +%s)
   dir="$out/pass$n"
@@ -71,16 +93,9 @@ for n in 1 2; do
   else
     fail "pass $n: acdev test e2e/ failed: $(summary "$dir/test.log"); see $dir/test.log"
   fi
-  sessions=$(find "$dir/logs" -name '*.log' 2>/dev/null | wc -l)
-  hits=$(backend_lines "$dir/logs" "$ERRORS")
-  if [ -z "$hits" ]; then
-    pass "pass $n: no unhandled/uncaught/Error:/ERROR: line in the backend logs of $sessions app sessions"
-  else
-    fail "pass $n: backend logs name errors:"; echo "$hits" | cut -c1-300 | head -n 20
-  fi
-  hits=$(page_errors "$dir/logs")
-  if [ -z "$hits" ]; then pass "pass $n: no page error in the logs of $sessions app sessions"
-  else fail "pass $n: page errors:"; echo "$hits" | cut -c1-300 | head -n 20; fi
+  # 5 tests, one session each, and "data survives a full restart" a second one.
+  sessions_ok "$dir/logs" 6 "pass $n"
+  scan_logs "$dir/logs" "pass $n"
   inits=$(backend_lines "$dir/logs" '\[services\] initdb' | wc -l)
   want=$([ $n = 1 ] && echo 2 || echo 1)
   if [ "$inits" = "$want" ]; then
@@ -102,12 +117,9 @@ else
   fail "stability: $(summary "$dir/test.log"); see $dir/test.log"
 fi
 sed -n 's/^quality: /      /p' "$dir/test.log" | grep -v '^      *[0-9]* \(/\|postgres: \)' || true
-hits=$(backend_lines "$dir/logs" "$ERRORS")
-if [ -z "$hits" ]; then pass "stability: no unhandled/uncaught/Error:/ERROR: line in the backend logs"
-else fail "stability: backend logs name errors:"; echo "$hits" | cut -c1-300 | head -n 20; fi
-hits=$(page_errors "$dir/logs")
-if [ -z "$hits" ]; then pass "stability: no page error"
-else fail "stability: page errors:"; echo "$hits" | cut -c1-300 | head -n 20; fi
+# Two tests, each a session before and one after the quit (or the SIGKILL).
+sessions_ok "$dir/logs" 4 stability
+scan_logs "$dir/logs" stability
 left=$(services_under "$dir/home")
 if [ -z "$left" ]; then pass "stability: no PostgreSQL/Valkey process of its data directories left"
 else fail "stability: left running:"; echo "$left"; fi
@@ -121,6 +133,9 @@ if [ -n "${MISSKEY_INSTALLED_XDG:-}" ]; then
     pass "installed: $(summary "$dir/test.log")"
   else fail "installed: $(summary "$dir/test.log"); see $dir/test.log"; fi
   sed -n 's/^installed: /      /p' "$dir/test.log"
+  # Before and after the quit.
+  sessions_ok "$dir/logs" 2 installed
+  scan_logs "$dir/logs" installed
 fi
 
 if [ $fails = 0 ]; then echo "quality-check: PASS"; else echo "quality-check: FAIL ($fails)"; exit 1; fi

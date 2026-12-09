@@ -92,7 +92,7 @@ export async function launchApp(home: string, env: Record<string, string> = {}, 
       close,
     };
   } catch (error) {
-    await close();
+    await close().catch(closing => console.error(`closing the failed session: ${closing}`));
     throw error;
   }
 }
@@ -138,9 +138,13 @@ function saveLog(acde: Acde): void {
   writeFileSync(join(root, `${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2, 6)}.log`), logText(acde));
 }
 
+// The session's output. Throws when it cannot be read or is empty: a check of the log must never pass on no log.
 function logText(acde: Acde): string {
   const logs = (acde as unknown as { logs?: { tail?: (n: number) => { text: string } } }).logs;
-  return logs?.tail ? logs.tail(1_000_000).text : '';
+  if (!logs?.tail) throw new Error('the session log is unavailable (acde.logs.tail is missing)');
+  const text = logs.tail(1_000_000).text;
+  if (!text?.trim()) throw new Error('the session log is empty');
+  return text;
 }
 
 // On a failure, what the test's own session showed (acdev test keeps evidence of the fixture's session only). Written

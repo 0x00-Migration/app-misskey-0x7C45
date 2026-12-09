@@ -11,7 +11,7 @@ import { importAtRuntime, runMigrations } from './backend/migrate';
 import { dataDir, pgBinDir, upstreamRoot, valkeyBin } from './backend/paths';
 import { startServices, type Services } from './backend/services';
 import { closeServer, makeShutdown, type ClosableServer } from './backend/shutdown';
-import { startingServer, type StartingServer } from './backend/starting';
+import { startingServer, startupDeadline, type StartingServer } from './backend/starting';
 
 // Requests in flight get this long to finish on shutdown, the services at most SERVICES_STOP_MS before SIGKILL
 // (services.stop() returns within it + 0.4 s); the whole shutdown at most SHUTDOWN_LIMIT_MS (the runtime sends SIGKILL
@@ -19,8 +19,16 @@ import { startingServer, type StartingServer } from './backend/starting';
 const DRAIN_MS = 300;
 const SERVICES_STOP_MS = 1000;
 const SHUTDOWN_LIMIT_MS = 2700;
+// Misskey must listen within this long after the backend started (first start: 8–12 s here). A start that hangs
+// (a service that never answers, a migration stuck on a lock) ends the backend with exit code 1 instead of leaving
+// the window on the starting page: the runtime then restarts it, or reports it after repeated crashes.
+const STARTUP_LIMIT_MS = Number(process.env.MISSKEY_STARTUP_LIMIT_MS ?? 120_000);
 
 let services: Services | undefined;
+// The services' start while it runs: a shutdown meanwhile aborts it and waits for it to settle, then stops what it
+// returned (the services run detached; nothing else would stop them).
+let servicesStart: Promise<Services> | undefined;
+const startAbort = new AbortController();
 // The placeholder that answers until Misskey listens (starting.ts).
 let starting: StartingServer | undefined;
 // The HTTP server Misskey listens with (fastify's), once it called listen().
@@ -55,12 +63,14 @@ const shutdown = makeShutdown({
 });
 
 async function stopAll() {
+	startAbort.abort();
 	await starting?.close();
 	if (server) {
 		const drained = await closeServer(server, DRAIN_MS);
 		if (drained === 'cut') console.log(`[misskey] shutdown: connections still open after ${DRAIN_MS} ms were cut`);
 	}
-	await services?.stop();
+	const started = services ?? await servicesStart?.catch(() => undefined);
+	await started?.stop();
 }
 
 function onUnhandledRejection(reason: unknown) {
@@ -148,8 +158,14 @@ async function main() {
 	// Listen at once: the window gets a "starting" page instead of a failed load while the services start, the
 	// migrations run and Misskey boots.
 	starting = startingServer(s => s.listen(port));
+	const startedInTime = startupDeadline(STARTUP_LIMIT_MS, () => {
+		if (shutdown.started || server?.listening) return;
+		console.error(`[misskey] Misskey did not listen within ${STARTUP_LIMIT_MS / 1000} s of the backend's start; exiting so the runtime restarts it`);
+		void shutdown('start timed out', 1);
+	});
 
-	services = await startServices({
+	starting.setPhase('PostgreSQL / Valkey…');
+	servicesStart = startServices({
 		dataDir: dir,
 		socketDir,
 		pgBin: pgBinDir(),
@@ -158,7 +174,10 @@ async function main() {
 		pgDatabase: 'misskey',
 		stopTimeoutMs: SERVICES_STOP_MS,
 		log: line => console.log(line),
+		signal: startAbort.signal,
 	});
+	services = await servicesStart;
+	if (shutdown.started) return;
 	// The services went away without stop(): this backend reused another one's that stopped or died, or a service
 	// exited. Nothing can work without them: exit non-zero, and the runtime starts the backend again, which then owns
 	// (and starts) the services itself.
@@ -181,12 +200,15 @@ async function main() {
 	});
 
 	const backend = join(upstreamRoot(), 'packages', 'backend');
+	starting?.setPhase('数据库迁移 / database migrations…');
 	await runMigrations(backend);
 	if (shutdown.started) return;
+	starting?.setPhase('Misskey…');
 	// built/entry.js runs Misskey's boot (masterMain) at load: it resolves once the server listens and the job queue
 	// has started. On a failed listen or a bad config Misskey itself exits 1.
 	await capturingListen(() => withoutNewListeners(() => importAtRuntime(backend, 'built', 'entry.js')));
 	if (!server) console.error('[misskey] upstream did not listen on an http.Server; shutdown will not drain requests');
+	startedInTime();
 }
 
 try {

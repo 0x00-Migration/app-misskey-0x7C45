@@ -2,12 +2,17 @@
 // starts and waits only about 10 s for it to listen; Misskey's first start (initdb, 351 migrations, Nest boot) takes
 // 8–9 s on a fast machine and more on a slower one, after which the window showed "http://acde.local/: Failed to
 // fetch" and stayed there. So the backend listens at once with this server: pages get a small "starting" page that
-// reloads itself once Misskey answers, API calls a 503, WebSocket upgrades are refused; once Misskey is ready to listen, this server closes
-// and Misskey takes the same socket.
+// shows what the backend is doing and reloads itself once Misskey answers, API calls a 503 with that phase, WebSocket
+// upgrades are refused; once Misskey is ready to listen, this server closes and Misskey takes the same socket.
+//
+// The page never waits silently: when the phase has not changed for NO_PROGRESS_MS, or the backend cannot be reached
+// (it exited; the runtime restarts it), it says so. src/server.ts also gives the whole start a deadline.
 import http from 'node:http';
 import type { Socket } from 'node:net';
 
 export const STARTING_MARKER = 'acde-misskey-starting';
+// The page shows its "taking longer than expected" notice after this long without a new phase.
+export const NO_PROGRESS_MS = 60_000;
 
 export const STARTING_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Misskey</title>
@@ -16,22 +21,37 @@ export const STARTING_HTML = `<!doctype html>
 html,body{height:100%;margin:0}
 body{display:flex;align-items:center;justify-content:center;font:15px/1.6 system-ui,sans-serif;background:#f7f7f5;color:#333}
 @media (prefers-color-scheme: dark){body{background:#1f2124;color:#ddd}}
-main{text-align:center;padding:24px}
+main{text-align:center;padding:24px;max-width:640px}
 h1{font-size:20px;font-weight:600;margin:0 0 8px}
-p{margin:0;opacity:.75}
+p{margin:0 0 4px;opacity:.75}
+#slow{display:none;margin-top:16px;opacity:1;color:#b45309}
 </style></head>
 <body><main id="${STARTING_MARKER}">
 <h1>Misskey 正在启动… / Misskey is starting…</h1>
-<p>第一次启动要准备数据库，大约半分钟。 / The first start sets up its database (about half a minute).</p>
+<p>第一次启动要准备数据库，通常不到一分钟。 / The first start sets up its database; this usually takes less than a minute.</p>
+<p id="phase"></p>
+<p id="slow">启动比预期慢。如果一直没有完成，请退出 Misskey 再打开。 / This is taking longer than expected. If it does not finish, quit Misskey and open it again.</p>
 </main>
 <script>
 // Reload only once Misskey answers (not this placeholder's 503): a request that fails meanwhile (the moment the socket
-// passes to Misskey) is tried again, instead of a reload landing on the runtime's error page.
-(function poll() {
-  setTimeout(function () {
-    fetch('/api/meta', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', cache: 'no-store' })
-      .then(function (r) { if (r.status === 503) poll(); else location.reload(); }, poll);
-  }, 1000);
+// passes to Misskey, or a backend the runtime is restarting) is tried again, instead of a reload landing on the
+// runtime's error page. No new phase for ${NO_PROGRESS_MS / 1000} s, or no answer at all for as long: the notice shows.
+(function () {
+  var phase = '', changed = Date.now();
+  function show(text) {
+    if (text !== phase) { phase = text; changed = Date.now(); document.getElementById('phase').textContent = text; }
+    if (Date.now() - changed > ${NO_PROGRESS_MS}) document.getElementById('slow').style.display = 'block';
+  }
+  (function poll() {
+    setTimeout(function () {
+      fetch('/api/meta', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', cache: 'no-store' })
+        .then(function (r) {
+          if (r.status !== 503) return location.reload();
+          return r.json().then(function (j) { show((j && j.error && j.error.phase) || ''); }, function () { show(phase); })
+            .then(poll);
+        }, function () { show(phase); poll(); });
+    }, 1000);
+  })();
 })();
 </script>
 </body></html>
@@ -39,7 +59,9 @@ p{margin:0;opacity:.75}
 
 export interface StartingServer {
 	readonly server: http.Server;
-	// Stops listening and ends every connection; resolves once the socket is free.
+	// What the backend is doing now, shown on the page (e.g. "Starting PostgreSQL and Valkey").
+	setPhase(text: string): void;
+	// Stops listening and ends every connection; resolves once the socket is free (or binding failed).
 	close(): Promise<void>;
 }
 
@@ -47,6 +69,8 @@ export interface StartingServer {
 // turns into its unix socket).
 export function startingServer(listen: (server: http.Server) => void): StartingServer {
 	const sockets = new Set<Socket>();
+	let phase = '';
+	let failed = false;
 	const server = http.createServer((req, res) => {
 		const wantsPage = req.method === 'GET' && !req.url?.startsWith('/api/') && /text\/html|\*\/\*/.test(req.headers.accept ?? '*/*');
 		if (wantsPage) {
@@ -54,7 +78,7 @@ export function startingServer(listen: (server: http.Server) => void): StartingS
 			res.end(STARTING_HTML);
 		} else {
 			res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '1' });
-			res.end(JSON.stringify({ error: { message: 'Misskey is starting', code: 'STARTING' } }));
+			res.end(JSON.stringify({ error: { message: 'Misskey is starting', code: 'STARTING', phase } }));
 		}
 	});
 	server.on('connection', socket => {
@@ -62,19 +86,37 @@ export function startingServer(listen: (server: http.Server) => void): StartingS
 		socket.once('close', () => sockets.delete(socket));
 	});
 	server.on('upgrade', (_req, socket: Socket) => socket.destroy());
+	// A failed bind (or a later socket error) is logged; it must not become an uncaught exception, and close() must
+	// still resolve.
+	server.on('error', error => {
+		failed = true;
+		console.error(`[misskey] starting page: ${error.message}`);
+	});
 	listen(server);
 	let closed: Promise<void> | undefined;
 	return {
 		server,
+		setPhase: text => {
+			phase = text;
+		},
 		close: () => closed ??= new Promise<void>(resolve => {
 			const stop = () => {
 				server.close(() => resolve());
 				for (const socket of sockets) socket.destroy();
 			};
 			if (server.listening) return stop();
-			// Still binding: close once it listens (or give up if binding failed).
+			if (failed) return resolve();
+			// Still binding: close once it listens (or give up if binding fails).
 			server.once('listening', stop);
 			server.once('error', () => resolve());
 		}),
 	};
+}
+
+// Calls onTimeout once after limitMs unless cancelled (src/server.ts: Misskey did not listen in time). Returns the
+// cancel function; the timer does not keep the process alive.
+export function startupDeadline(limitMs: number, onTimeout: () => void): () => void {
+	const timer = setTimeout(onTimeout, limitMs);
+	timer.unref();
+	return () => clearTimeout(timer);
 }

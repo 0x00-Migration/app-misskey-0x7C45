@@ -173,7 +173,10 @@ test.if(ENABLED)('backend killed with SIGKILL: the next start ends the orphans a
     await postNote(session, app, after);
     const recovery = backendLines(session).filter(l => /ending processes left by an earlier backend|stale postmaster\.pid|database system was interrupted|automatic recovery|redo done/.test(l));
     note(`next start recovered:\n${recovery.map(l => `    ${l.trim().slice(0, 200)}`).join('\n') || '    (nothing left to end)'}`);
-    if (left.length) expect(recovery.some(l => /ending processes left by an earlier backend/.test(l))).toBe(true);
+    // The services run detached, so the SIGKILL leaves them running: the scenario this test is about. The next start
+    // must end them (and then find the data intact).
+    expect(left.length).toBeGreaterThan(0);
+    expect(recovery.some(l => /ending processes left by an earlier backend/.test(l))).toBe(true);
     note('the note from before the SIGKILL is there, and a new one can be posted');
     await shot(session, 'after-sigkill');
     expect(unhandled(session)).toEqual([]);

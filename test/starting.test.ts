@@ -3,7 +3,7 @@ import http from 'node:http';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { STARTING_MARKER, startingServer, type StartingServer } from '../src/backend/starting';
+import { NO_PROGRESS_MS, STARTING_HTML, STARTING_MARKER, startingServer, startupDeadline, type StartingServer } from '../src/backend/starting';
 
 let dir = '';
 let running: StartingServer | undefined;
@@ -36,7 +36,26 @@ describe('starting server', () => {
 		expect(html).toContain('location.reload()');
 		const apiRes = await fetch('http://acde.local/api/meta', { unix: sock, method: 'POST' } as RequestInit);
 		expect(apiRes.status).toBe(503);
-		expect(await apiRes.json()).toMatchObject({ error: { code: 'STARTING' } });
+		expect(await apiRes.json()).toMatchObject({ error: { code: 'STARTING', phase: '' } });
+		s.setPhase('database migrations');
+		const later = await fetch('http://acde.local/api/meta', { unix: sock, method: 'POST' } as RequestInit);
+		expect(await later.json()).toMatchObject({ error: { phase: 'database migrations' } });
+	});
+
+	test('the page shows the phase and a notice after a while without progress', () => {
+		expect(STARTING_HTML).toContain('id="phase"');
+		expect(STARTING_HTML).toContain('id="slow"');
+		expect(STARTING_HTML).toContain(`> ${NO_PROGRESS_MS})`);
+		expect(STARTING_HTML).toContain('taking longer than expected');
+		expect(STARTING_HTML).not.toContain('half a minute');
+	});
+
+	test('a failed bind is no uncaught error and close still resolves', async () => {
+		dir = mkdtempSync(join(tmpdir(), 'mk-starting-'));
+		const s = startingServer(server => server.listen(join(dir, 'missing', 'x.sock')));
+		await new Promise(r => setTimeout(r, 100));
+		expect(s.server.listening).toBe(false);
+		await s.close();
 	});
 
 	test('close frees the socket for the next server, also with a connection open', async () => {
@@ -64,5 +83,16 @@ describe('starting server', () => {
 		await s.close();
 		expect(s.server.listening).toBe(false);
 		expect(existsSync(sock)).toBe(false);
+	});
+});
+
+describe('startup deadline', () => {
+	test('fires once after the limit unless cancelled', async () => {
+		let fired = 0;
+		startupDeadline(50, () => fired++);
+		const cancel = startupDeadline(50, () => fired += 10);
+		cancel();
+		await new Promise(r => setTimeout(r, 150));
+		expect(fired).toBe(1);
 	});
 });

@@ -1,0 +1,42 @@
+From 1f860479c56e1ae01a7fffa19369127ebf7bf627 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 18:32:47 +0800
+Subject: [PATCH 13/14] Notes with one image: the image keeps to the media box
+
+A note with a single image shows it in a one-row grid
+(grid-template-rows: 1fr) with max-height clamp(64px, 50cqh, min(360px,
+50vh)). Browsers size the flexible row to the grid's maximum height when
+the content would make it taller (CSS Grid: "if using this flex fraction
+would make the grid larger than its max-height, redo with that size");
+the Dopame OS page runtime sizes the row to the content only. With a
+1440x900 image in a 656 px wide note, the grid was 360 px high and its
+row 410 px: the image overflowed and the note's footer (reply, renote,
+reaction, menu) was drawn over its lower part. The grid item now has the
+same max-height as the grid (max-height: inherit), so the row and the
+grid agree in both.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/frontend/src/components/MkMediaList.vue | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/packages/frontend/src/components/MkMediaList.vue b/packages/frontend/src/components/MkMediaList.vue
+index de94de3..265456f 100644
+--- a/packages/frontend/src/components/MkMediaList.vue
++++ b/packages/frontend/src/components/MkMediaList.vue
+@@ -215,6 +215,12 @@ defineExpose({
+ 			min(360px, 50vh)
+ 		);
+ 
++		// Dopame OS: the page runtime sizes the 1fr row to the image's height without the grid's max-height, so a tall
++		// image overflowed the grid and the note's footer buttons were drawn over it. The item gets the same limit.
++		> .media {
++			max-height: inherit;
++		}
++
+ 		&.n116_9 {
+ 			min-height: initial;
+ 			max-height: initial;
+-- 
+2.53.0
+

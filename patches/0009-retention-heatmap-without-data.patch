@@ -1,0 +1,42 @@
+From d68c8251e78b53117c6afaf199f917a0b89d5893 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 18:31:34 +0800
+Subject: [PATCH 09/14] Retention heatmap: no error without data
+
+On a new server the control panel dashboard logged "TypeError: Cannot
+read properties of undefined (reading 'v')" (an unhandled rejection plus
+an error) on every visit. The retention endpoint has no records until
+users have been active for a day, so the matrix chart has no data
+points; chart.js still resolves the style of element 0 when it builds the
+legend (getStyle(0) with no elements gives the dataset context, whose
+dataIndex points at nothing), and backgroundColor read .v of undefined.
+backgroundColor now returns a transparent colour when there is no data
+point.
+
+Seen in the Dopame OS app on a fresh data directory; an upstream bug, not
+a runtime difference (the chart instance had 0 data and 0 elements).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/frontend/src/components/MkRetentionHeatmap.vue | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/packages/frontend/src/components/MkRetentionHeatmap.vue b/packages/frontend/src/components/MkRetentionHeatmap.vue
+index ff68c24..8eb46ce 100644
+--- a/packages/frontend/src/components/MkRetentionHeatmap.vue
++++ b/packages/frontend/src/components/MkRetentionHeatmap.vue
+@@ -99,7 +99,10 @@ async function renderChart() {
+ 				borderWidth: 0,
+ 				borderRadius: 3,
+ 				backgroundColor(c: any) {
+-					const v = c.dataset.data[c.dataIndex] as unknown as typeof data[0];
++					const v = c.dataset.data[c.dataIndex] as unknown as typeof data[0] | undefined;
++					// No data point (a new server has no retention records yet; chart.js still asks for the style of
++					// element 0 when it builds the legend): nothing to draw.
++					if (v == null) return alpha(color, 0);
+ 					const value = v.v;
+ 					const m = max(v.y);
+ 					if (m === 0) {
+-- 
+2.53.0
+

@@ -1,0 +1,345 @@
+From ac06f54d708d1f13e4551dd0af3c40341f7381e4 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 18:33:54 +0800
+Subject: [PATCH] Accessible names for icon-only controls and labelled fields
+
+The flows of the Dopame OS app (setup, posting, replying, reacting,
+following, settings) are driven and tested by role and name, but many
+controls had no name: icon-only buttons and links (the collapsed
+navigation bar, the post form's tools, page header tabs and actions),
+the note footer (reply, renote, reaction, clip, menu), close buttons,
+and every MkInput / MkTextarea (their label is a <div>, not a <label>).
+
+- v-tooltip: a <button> or <a> without text gets the tooltip text as
+  aria-label (taken back when it shows text of its own). This names the
+  collapsed navigation, the post form tools, page header tabs and
+  actions, window buttons and the like in one place.
+- MkPageHeader tabs: labelled with their title (an inactive tab hides
+  it after a transition, which the tooltip rule does not see).
+- MkNote, MkNoteDetailed: footer buttons labelled Reply, Renote, Add
+  reaction (Reactions once reacted), Clip, Menu.
+- MkModalWindow, MkPostForm, MkInfo: the x button is labelled Close.
+- Navigation bar: More! (no tooltip) is labelled; MkMediaImage: the
+  image's Menu and Hide buttons.
+- MkInput, MkTextarea: the field is aria-labelledby its label slot.
+
+No visible change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/frontend/src/components/MkInfo.vue   |  3 ++-
+ packages/frontend/src/components/MkInput.vue  |  9 ++++++--
+ .../frontend/src/components/MkMediaImage.vue  |  4 ++--
+ .../frontend/src/components/MkModalWindow.vue |  2 +-
+ packages/frontend/src/components/MkNote.vue   | 11 +++++-----
+ .../src/components/MkNoteDetailed.vue         | 11 +++++-----
+ .../frontend/src/components/MkPostForm.vue    |  2 +-
+ .../frontend/src/components/MkTextarea.vue    |  9 ++++++--
+ .../components/global/MkPageHeader.tabs.vue   |  1 +
+ packages/frontend/src/directives/tooltip.ts   | 22 +++++++++++++++++++
+ packages/frontend/src/ui/_common_/navbar.vue  |  2 +-
+ 11 files changed, 56 insertions(+), 20 deletions(-)
+
+diff --git a/packages/frontend/src/components/MkInfo.vue b/packages/frontend/src/components/MkInfo.vue
+index a59f6b8..9240957 100644
+--- a/packages/frontend/src/components/MkInfo.vue
++++ b/packages/frontend/src/components/MkInfo.vue
+@@ -8,12 +8,13 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 	<i v-if="warn" class="ti ti-alert-triangle" :class="$style.i"></i>
+ 	<i v-else class="ti ti-info-circle" :class="$style.i"></i>
+ 	<div><slot></slot></div>
+-	<button v-if="closable" :class="$style.button" class="_button" @click="close()"><i class="ti ti-x"></i></button>
++	<button v-if="closable" :class="$style.button" class="_button" :aria-label="i18n.ts.close" @click="close()"><i class="ti ti-x"></i></button>
+ </div>
+ </template>
+ 
+ <script lang="ts" setup>
+ import { } from 'vue';
++import { i18n } from '@/i18n.js';
+ 
+ const props = defineProps<{
+ 	warn?: boolean;
+diff --git a/packages/frontend/src/components/MkInput.vue b/packages/frontend/src/components/MkInput.vue
+index 9d53ffb..655491a 100644
+--- a/packages/frontend/src/components/MkInput.vue
++++ b/packages/frontend/src/components/MkInput.vue
+@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 
+ <template>
+ <div class="_selectable">
+-	<div :class="$style.label" @click="focus"><slot name="label"></slot></div>
++	<div :id="labelId" :class="$style.label" @click="focus"><slot name="label"></slot></div>
+ 	<div :class="[$style.input, { [$style.inline]: inline, [$style.disabled]: disabled, [$style.focused]: focused }]">
+ 		<div ref="prefixEl" :class="$style.prefix"><slot name="prefix"></slot></div>
+ 		<input
+@@ -14,6 +14,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 			v-adaptive-border
+ 			:class="$style.inputCore"
+ 			:type="type"
++			:aria-labelledby="slots.label ? labelId : undefined"
+ 			:disabled="disabled"
+ 			:required="required"
+ 			:readonly="readonly"
+@@ -52,7 +53,7 @@ type ModelValueType<T extends SupportedTypes> =
+ </script>
+ 
+ <script lang="ts" setup generic="T extends SupportedTypes = 'text'">
+-import { onMounted, onUnmounted, nextTick, ref, useTemplateRef, watch, computed, toRefs } from 'vue';
++import { onMounted, onUnmounted, nextTick, ref, useTemplateRef, watch, computed, toRefs, useId, useSlots } from 'vue';
+ import { throttle, debounce } from 'throttle-debounce';
+ import type { InputHTMLAttributes } from 'vue';
+ import type { SuggestionType } from '@/utility/autocomplete.js';
+@@ -87,6 +88,10 @@ const props = defineProps<{
+ 	large?: boolean;
+ }>();
+ 
++// The label slot names the field (aria-labelledby): the label is a <div>, not a <label for>.
++const labelId = useId();
++const slots = useSlots();
++
+ const emit = defineEmits<{
+ 	(ev: 'change', _ev: InputEvent): void;
+ 	(ev: 'keydown', _ev: KeyboardEvent): void;
+diff --git a/packages/frontend/src/components/MkMediaImage.vue b/packages/frontend/src/components/MkMediaImage.vue
+index 2ea85f8..9adfaea 100644
+--- a/packages/frontend/src/components/MkMediaImage.vue
++++ b/packages/frontend/src/components/MkMediaImage.vue
+@@ -61,8 +61,8 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 			<div v-if="image.comment" :class="$style.indicator">ALT</div>
+ 			<div v-if="image.isSensitive" :class="$style.indicator" style="color: var(--MI_THEME-warn);" :title="i18n.ts.sensitive"><i class="ti ti-eye-exclamation"></i></div>
+ 		</div>
+-		<button :class="[$style.menu, $style.menuBottom]" class="_button" @click.stop="showMenu"><i class="ti ti-dots" style="vertical-align: middle;" aria-hidden="true"></i></button>
+-		<button :class="[$style.menu, $style.menuTop]" class="_button" @click.stop="hide = true"><i class="ti ti-eye-off" style="vertical-align: middle;" aria-hidden="true"></i></button>
++		<button :class="[$style.menu, $style.menuBottom]" class="_button" :aria-label="i18n.ts.menu" @click.stop="showMenu"><i class="ti ti-dots" style="vertical-align: middle;" aria-hidden="true"></i></button>
++		<button :class="[$style.menu, $style.menuTop]" class="_button" :aria-label="i18n.ts.hide" @click.stop="hide = true"><i class="ti ti-eye-off" style="vertical-align: middle;" aria-hidden="true"></i></button>
+ 	</template>
+ </div>
+ </template>
+diff --git a/packages/frontend/src/components/MkModalWindow.vue b/packages/frontend/src/components/MkModalWindow.vue
+index bb1e638..5ba8dbc 100644
+--- a/packages/frontend/src/components/MkModalWindow.vue
++++ b/packages/frontend/src/components/MkModalWindow.vue
+@@ -7,7 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ <MkModal ref="modal" v-slot="{ type }" :preferType="deviceKind === 'smartphone' ? 'drawer' : 'dialog'" @click="onBgClick" @closed="emit('closed')" @esc="emit('esc')">
+ 	<div ref="rootEl" :class="[$style.root, type === 'drawer' ? $style.asDrawer : null]" :style="{ width: type === 'drawer' ? '' : `${width}px`, height: type === 'drawer' ? '' : `min(${height}px, 100%)` }">
+ 		<div :class="$style.header">
+-			<button v-if="withCloseButton" :class="$style.headerButton" class="_button" data-testid="modal-window-close" @click="emit('close')"><i class="ti ti-x"></i></button>
++			<button v-if="withCloseButton" :class="$style.headerButton" class="_button" data-testid="modal-window-close" :aria-label="i18n.ts.close" @click="emit('close')"><i class="ti ti-x"></i></button>
+ 			<span :class="$style.title">
+ 				<slot name="header"></slot>
+ 			</span>
+diff --git a/packages/frontend/src/components/MkNote.vue b/packages/frontend/src/components/MkNote.vue
+index a6c5a3b..e9f416a 100644
+--- a/packages/frontend/src/components/MkNote.vue
++++ b/packages/frontend/src/components/MkNote.vue
+@@ -127,7 +127,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 				</template>
+ 			</MkReactionsViewer>
+ 			<footer :class="$style.footer">
+-				<button :class="$style.footerButton" class="_button" @click="reply()">
++				<button :class="$style.footerButton" class="_button" :aria-label="i18n.ts.reply" @click="reply()">
+ 					<i class="ti ti-arrow-back-up"></i>
+ 					<p v-if="appearNote.repliesCount > 0" :class="$style.footerButtonCount">{{ number(appearNote.repliesCount) }}</p>
+ 				</button>
+@@ -136,25 +136,26 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 					ref="renoteButton"
+ 					:class="$style.footerButton"
+ 					class="_button"
++					:aria-label="i18n.ts.renote"
+ 					@mousedown.prevent="renote()"
+ 				>
+ 					<i class="ti ti-repeat"></i>
+ 					<p v-if="appearNote.renoteCount > 0" :class="$style.footerButtonCount">{{ number(appearNote.renoteCount) }}</p>
+ 				</button>
+-				<button v-else :class="$style.footerButton" class="_button" disabled>
++				<button v-else :class="$style.footerButton" class="_button" :aria-label="i18n.ts.renote" disabled>
+ 					<i class="ti ti-ban"></i>
+ 				</button>
+-				<button ref="reactButton" :class="$style.footerButton" class="_button" @click="handleToggleReact()">
++				<button ref="reactButton" :class="$style.footerButton" class="_button" :aria-label="$appearNote.myReaction != null ? i18n.ts.reaction : i18n.ts.doReaction" @click="handleToggleReact()">
+ 					<i v-if="appearNote.reactionAcceptance === 'likeOnly' && $appearNote.myReaction != null" class="ti ti-heart-filled" style="color: var(--MI_THEME-love);"></i>
+ 					<i v-else-if="$appearNote.myReaction != null" class="ti ti-minus" style="color: var(--MI_THEME-accent);"></i>
+ 					<i v-else-if="appearNote.reactionAcceptance === 'likeOnly'" class="ti ti-heart"></i>
+ 					<i v-else class="ti ti-plus"></i>
+ 					<p v-if="(appearNote.reactionAcceptance === 'likeOnly' || prefer.s.showReactionsCount) && $appearNote.reactionCount > 0" :class="$style.footerButtonCount">{{ number($appearNote.reactionCount) }}</p>
+ 				</button>
+-				<button v-if="prefer.s.showClipButtonInNoteFooter" ref="clipButton" :class="$style.footerButton" class="_button" @mousedown.prevent="clip()">
++				<button v-if="prefer.s.showClipButtonInNoteFooter" ref="clipButton" :class="$style.footerButton" class="_button" :aria-label="i18n.ts.clip" @mousedown.prevent="clip()">
+ 					<i class="ti ti-paperclip"></i>
+ 				</button>
+-				<button ref="menuButton" :class="$style.footerButton" class="_button" @mousedown.prevent="showMenu()">
++				<button ref="menuButton" :class="$style.footerButton" class="_button" :aria-label="i18n.ts.menu" @mousedown.prevent="showMenu()">
+ 					<i class="ti ti-dots"></i>
+ 				</button>
+ 			</footer>
+diff --git a/packages/frontend/src/components/MkNoteDetailed.vue b/packages/frontend/src/components/MkNoteDetailed.vue
+index 10f91d9..af7e1c7 100644
+--- a/packages/frontend/src/components/MkNoteDetailed.vue
++++ b/packages/frontend/src/components/MkNoteDetailed.vue
+@@ -152,7 +152,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 					:myReaction="$appearNote.myReaction"
+ 					:noteId="appearNote.id"
+ 				/>
+-				<button class="_button" :class="$style.noteFooterButton" @click="reply()">
++				<button class="_button" :class="$style.noteFooterButton" :aria-label="i18n.ts.reply" @click="reply()">
+ 					<i class="ti ti-arrow-back-up"></i>
+ 					<p v-if="appearNote.repliesCount > 0" :class="$style.noteFooterButtonCount">{{ number(appearNote.repliesCount) }}</p>
+ 				</button>
+@@ -161,25 +161,26 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 					ref="renoteButton"
+ 					class="_button"
+ 					:class="$style.noteFooterButton"
++					:aria-label="i18n.ts.renote"
+ 					@mousedown.prevent="renote()"
+ 				>
+ 					<i class="ti ti-repeat"></i>
+ 					<p v-if="appearNote.renoteCount > 0" :class="$style.noteFooterButtonCount">{{ number(appearNote.renoteCount) }}</p>
+ 				</button>
+-				<button v-else class="_button" :class="$style.noteFooterButton" disabled>
++				<button v-else class="_button" :class="$style.noteFooterButton" :aria-label="i18n.ts.renote" disabled>
+ 					<i class="ti ti-ban"></i>
+ 				</button>
+-				<button ref="reactButton" :class="$style.noteFooterButton" class="_button" @click="toggleReact()">
++				<button ref="reactButton" :class="$style.noteFooterButton" class="_button" :aria-label="$appearNote.myReaction != null ? i18n.ts.reaction : i18n.ts.doReaction" @click="toggleReact()">
+ 					<i v-if="appearNote.reactionAcceptance === 'likeOnly' && $appearNote.myReaction != null" class="ti ti-heart-filled" style="color: var(--MI_THEME-love);"></i>
+ 					<i v-else-if="$appearNote.myReaction != null" class="ti ti-minus" style="color: var(--MI_THEME-accent);"></i>
+ 					<i v-else-if="appearNote.reactionAcceptance === 'likeOnly'" class="ti ti-heart"></i>
+ 					<i v-else class="ti ti-plus"></i>
+ 					<p v-if="(appearNote.reactionAcceptance === 'likeOnly' || prefer.s.showReactionsCount) && $appearNote.reactionCount > 0" :class="$style.noteFooterButtonCount">{{ number($appearNote.reactionCount) }}</p>
+ 				</button>
+-				<button v-if="prefer.s.showClipButtonInNoteFooter" ref="clipButton" class="_button" :class="$style.noteFooterButton" @mousedown.prevent="clip()">
++				<button v-if="prefer.s.showClipButtonInNoteFooter" ref="clipButton" class="_button" :class="$style.noteFooterButton" :aria-label="i18n.ts.clip" @mousedown.prevent="clip()">
+ 					<i class="ti ti-paperclip"></i>
+ 				</button>
+-				<button ref="menuButton" class="_button" :class="$style.noteFooterButton" @mousedown.prevent="showMenu()">
++				<button ref="menuButton" class="_button" :class="$style.noteFooterButton" :aria-label="i18n.ts.menu" @mousedown.prevent="showMenu()">
+ 					<i class="ti ti-dots"></i>
+ 				</button>
+ 			</footer>
+diff --git a/packages/frontend/src/components/MkPostForm.vue b/packages/frontend/src/components/MkPostForm.vue
+index 5512c97..9a78c3c 100644
+--- a/packages/frontend/src/components/MkPostForm.vue
++++ b/packages/frontend/src/components/MkPostForm.vue
+@@ -13,7 +13,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ >
+ 	<header :class="$style.header">
+ 		<div :class="$style.headerLeft">
+-			<button v-if="!fixed" :class="$style.cancel" class="_button" @click="cancel"><i class="ti ti-x"></i></button>
++			<button v-if="!fixed" :class="$style.cancel" class="_button" :aria-label="i18n.ts.close" @click="cancel"><i class="ti ti-x"></i></button>
+ 			<button ref="accountMenuEl" v-click-anime v-tooltip="i18n.ts.account" class="_button" @click="openAccountMenu">
+ 				<img :class="$style.avatar" :src="(postAccount ?? $i).avatarUrl" style="border-radius: 100%;"/>
+ 			</button>
+diff --git a/packages/frontend/src/components/MkTextarea.vue b/packages/frontend/src/components/MkTextarea.vue
+index fe4f7b7..10b5c5f 100644
+--- a/packages/frontend/src/components/MkTextarea.vue
++++ b/packages/frontend/src/components/MkTextarea.vue
+@@ -5,13 +5,14 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 
+ <template>
+ <div class="_selectable">
+-	<div :class="$style.label" @click="focus"><slot name="label"></slot></div>
++	<div :id="labelId" :class="$style.label" @click="focus"><slot name="label"></slot></div>
+ 	<div :class="{ [$style.disabled]: disabled, [$style.focused]: focused, [$style.tall]: tall, [$style.pre]: pre }" style="position: relative;">
+ 		<textarea
+ 			ref="inputEl"
+ 			v-model="v"
+ 			v-adaptive-border
+ 			:class="[$style.textarea, { _monospace: code }]"
++			:aria-labelledby="slots.label ? labelId : undefined"
+ 			:disabled="disabled"
+ 			:required="required"
+ 			:readonly="readonly"
+@@ -36,7 +37,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ </template>
+ 
+ <script lang="ts" setup>
+-import { onMounted, onUnmounted, nextTick, ref, watch, computed, toRefs, useTemplateRef } from 'vue';
++import { onMounted, onUnmounted, nextTick, ref, watch, computed, toRefs, useTemplateRef, useId, useSlots } from 'vue';
+ import { debounce } from 'throttle-debounce';
+ import type { SuggestionType } from '@/utility/autocomplete.js';
+ import MkButton from '@/components/MkButton.vue';
+@@ -62,6 +63,10 @@ const props = defineProps<{
+ 	pre?: boolean;
+ }>();
+ 
++// The label slot names the field (aria-labelledby): the label is a <div>, not a <label for>.
++const labelId = useId();
++const slots = useSlots();
++
+ const emit = defineEmits<{
+ 	(ev: 'change', _ev: InputEvent): void;
+ 	(ev: 'keydown', _ev: KeyboardEvent): void;
+diff --git a/packages/frontend/src/components/global/MkPageHeader.tabs.vue b/packages/frontend/src/components/global/MkPageHeader.tabs.vue
+index 857fd3d..b44708b 100644
+--- a/packages/frontend/src/components/global/MkPageHeader.tabs.vue
++++ b/packages/frontend/src/components/global/MkPageHeader.tabs.vue
+@@ -11,6 +11,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 			:ref="(el) => tabRefs[t.key] = (el as HTMLElement)"
+ 			v-tooltip.noDelay="t.title"
+ 			class="_button"
++			:aria-label="t.title"
+ 			:class="[$style.tab, {
+ 				[$style.active]: t.key != null && t.key === props.tab,
+ 				[$style.animate]: prefer.s.animation
+diff --git a/packages/frontend/src/directives/tooltip.ts b/packages/frontend/src/directives/tooltip.ts
+index 1a56cc7..e20116d 100644
+--- a/packages/frontend/src/directives/tooltip.ts
++++ b/packages/frontend/src/directives/tooltip.ts
+@@ -27,6 +27,26 @@ type TooltipDirectiveState = {
+ 
+ const states = new WeakMap<HTMLElement, TooltipDirectiveState>();
+ 
++// Icon-only buttons and links (an icon and a tooltip, no visible text: the collapsed navigation bar hides its labels)
++// have no accessible name. Give them the tooltip's text as aria-label, and take it back once the element shows text of
++// its own (or the tooltip has none). innerText leaves out hidden text. (Text hidden later by a transition is not seen
++// here: page header tabs label themselves.)
++const labelledByTooltip = new WeakSet<HTMLElement>();
++
++function labelFromTooltip(el: HTMLElement, text: string | null | undefined) {
++	if (el.tagName !== 'BUTTON' && el.tagName !== 'A') return;
++	const iconOnly = (el.innerText ?? el.textContent ?? '').trim() === '';
++	if (iconOnly && typeof text === 'string' && text !== '') {
++		if (labelledByTooltip.has(el) || !el.hasAttribute('aria-label')) {
++			el.setAttribute('aria-label', text);
++			labelledByTooltip.add(el);
++		}
++	} else if (labelledByTooltip.has(el)) {
++		el.removeAttribute('aria-label');
++		labelledByTooltip.delete(el);
++	}
++}
++
+ type TooltipDirectiveModifiers = 'left' | 'right' | 'top' | 'bottom' | 'mfm' | 'noDelay';
+ type TooltipDirectiveArg = 'dialog';
+ 
+@@ -114,12 +134,14 @@ export const tooltipDirective = {
+ 		}, { passive: true, signal: state.abortController.signal });
+ 
+ 		states.set(el, state);
++		labelFromTooltip(el, state.text);
+ 	},
+ 
+ 	updated(el, binding) {
+ 		const state = states.get(el);
+ 		if (!state) return;
+ 		state.text = binding.value;
++		labelFromTooltip(el, state.text);
+ 	},
+ 
+ 	beforeUnmount(el) {
+diff --git a/packages/frontend/src/ui/_common_/navbar.vue b/packages/frontend/src/ui/_common_/navbar.vue
+index d7a90de..f6f4876 100644
+--- a/packages/frontend/src/ui/_common_/navbar.vue
++++ b/packages/frontend/src/ui/_common_/navbar.vue
+@@ -45,7 +45,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 			<MkA v-if="$i != null && ($i.isAdmin || $i.isModerator)" v-tooltip.noDelay.right="i18n.ts.controlPanel" :class="$style.item" :activeClass="$style.active" to="/admin">
+ 				<i :class="$style.itemIcon" class="ti ti-dashboard ti-fw" style="view-transition-name: navbar-controlPanel;"></i><span :class="$style.itemText">{{ i18n.ts.controlPanel }}</span>
+ 			</MkA>
+-			<button class="_button" :class="$style.item" @click="more">
++			<button class="_button" :class="$style.item" :aria-label="i18n.ts.more" @click="more">
+ 				<i :class="$style.itemIcon" class="ti ti-grid-dots ti-fw" style="view-transition-name: navbar-more;"></i><span :class="$style.itemText">{{ i18n.ts.more }}</span>
+ 				<span v-if="otherMenuItemIndicated" :class="$style.itemIndicator" class="_blink"><i class="_indicatorCircle"></i></span>
+ 			</button>
+-- 
+2.53.0
+

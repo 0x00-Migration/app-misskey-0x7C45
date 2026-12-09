@@ -1,0 +1,39 @@
+From ed0fd15694493ccb9a35a43add32f3758bdf1039 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 18:31:48 +0800
+Subject: [PATCH 10/14] Menus: the submenu guard takes no clicks
+
+Every MkMenu carries a guard element over its items: absolute, the size of
+the menu, made invisible to the pointer with clip-path (polygon(0 0, 0 0,
+0 0) when off, a cone towards an open submenu when on) so that moving to a
+submenu diagonally does not hover the items in between. The Dopame OS page
+runtime hit-tests an element's whole box and ignores clip-path, so the
+guard was the target of every click on the menu: in the account menu "Add
+account" did nothing (document.elementFromPoint at the item gave the guard
+div, and acdev act reported the item as covered). The guard now has
+pointer-events: none, so menus work. The submenu prediction cone is gone
+with it (in browsers too); a submenu still opens on its item and stays
+open while the pointer is on it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/frontend/src/components/MkMenu.vue | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/packages/frontend/src/components/MkMenu.vue b/packages/frontend/src/components/MkMenu.vue
+index bbe0c1c..3e2021c 100644
+--- a/packages/frontend/src/components/MkMenu.vue
++++ b/packages/frontend/src/components/MkMenu.vue
+@@ -842,6 +842,9 @@ function guardMouseMove(ev: MouseEvent) {
+ 	width: 100%;
+ 	height: 100%;
+ 	cursor: pointer;
++	/* Dopame OS: the page runtime hit-tests the element's whole box and ignores clip-path, so the guard (clipped to
++	   nothing, or to the prediction cone) took every click on the menu's items. It never takes pointer events. */
++	pointer-events: none;
+ 
+ 	&.showGuard {
+ 		background: #0f04;
+-- 
+2.53.0
+

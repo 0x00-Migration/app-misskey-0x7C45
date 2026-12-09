@@ -40,6 +40,8 @@
       "upstream/packages/backend/built",
       "upstream/packages/backend/migration",
       "upstream/packages/backend/assets",
+      // the file server's fallback images (dummy.png …; patch 0008)
+      "upstream/packages/backend/src/server/assets",
       "upstream/packages/frontend/assets",
       "node_modules/@embedded-postgres/linux-x64/native",
       "vendor/valkey/bin",

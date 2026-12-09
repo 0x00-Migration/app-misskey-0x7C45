@@ -1,0 +1,37 @@
+From 4bbba99e8eb9dc4daeca214830e0f36c93d6e461 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 18:32:16 +0800
+Subject: [PATCH 12/14] Navigation bar: the Note button shows its label
+
+The wide navigation bar's Note button paints its gradient pill in an
+absolutely positioned ::before and lifts the pencil icon (inline-block)
+and the label (an inline span) above it with position: relative. The
+Dopame OS page runtime paints a positioned non-atomic inline box with the
+in-flow content instead of in the positioned layer, so the label was
+under the pill: the button showed only the pencil. Minimal repro: a
+button with an absolute ::before background and <span style="position:
+relative">TEXT</span> shows no text; with display: inline-block it does.
+The label is now an inline-block, which looks the same in browsers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/frontend/src/ui/_common_/navbar.vue | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/packages/frontend/src/ui/_common_/navbar.vue b/packages/frontend/src/ui/_common_/navbar.vue
+index 55758ac..d7a90de 100644
+--- a/packages/frontend/src/ui/_common_/navbar.vue
++++ b/packages/frontend/src/ui/_common_/navbar.vue
+@@ -500,6 +500,9 @@ function menuEdit() {
+ 
+ 	.postText {
+ 		position: relative;
++		/* Dopame OS: the page runtime paints a positioned inline box with the in-flow content, under the button's
++		   absolutely positioned ::before background, so the label was invisible; an inline-block is painted on top. */
++		display: inline-block;
+ 	}
+ 
+ 	.account {
+-- 
+2.53.0
+

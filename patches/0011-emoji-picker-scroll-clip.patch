@@ -1,0 +1,38 @@
+From 99fa2c67c54091ccff0353569ce00a87a9afc952 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 18:32:00 +0800
+Subject: [PATCH 11/14] Emoji picker: section headers stay inside the list
+
+The picker's emoji list is a scroll container (overflow-y: auto) whose
+section headers are position: sticky with z-index: 1. The Dopame OS page
+runtime does not clip descendants that have a z-index to a scroll
+container that is not itself a stacking context: the headers of the
+collapsed sections (face, people, animals_and_nature, ...) were drawn
+below the picker, over the timeline and over the search box. Minimal
+repro: a 100 px overflow: auto box with eight 30 px position: relative;
+z-index: 1 children shows all eight; without the z-index, or with the box
+made a stacking context, only the first ones show. The list is now a
+stacking context (isolation: isolate), which changes nothing in browsers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/frontend/src/components/MkEmojiPicker.vue | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/packages/frontend/src/components/MkEmojiPicker.vue b/packages/frontend/src/components/MkEmojiPicker.vue
+index bf0f9d0..82e8d09 100644
+--- a/packages/frontend/src/components/MkEmojiPicker.vue
++++ b/packages/frontend/src/components/MkEmojiPicker.vue
+@@ -702,6 +702,9 @@ defineExpose({
+ 		overflow-y: auto;
+ 		overflow-x: hidden;
+ 		scrollbar-width: none;
++		/* Dopame OS: the page runtime does not clip descendants with a z-index (the sticky section headers) to a
++		   scroll container that is no stacking context of its own; they were drawn below the picker. */
++		isolation: isolate;
+ 
+ 		> .group {
+ 			&:not(.index) {
+-- 
+2.53.0
+

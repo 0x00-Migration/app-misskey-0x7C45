@@ -1,0 +1,45 @@
+From 9e3044ea569abc9041dc32a99824d180f659a8f0 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 18:31:04 +0800
+Subject: [PATCH 06/14] Setup page: waves drawn without SMIL
+
+The server setup page (first start, create the administrator account)
+draws two green waves at the top of its panel: <path d=""> elements whose
+shape comes only from SMIL <animate attributeName="d">. The Dopame OS page
+runtime does not run SMIL animations, so the paths stayed empty and the
+panel showed a blank band above the title. Each path now starts with the
+first keyframe of its animation as its d attribute: browsers still animate
+it (the animation overrides d), the runtime draws the waves still.
+
+Check: no <path d=""> left in packages/frontend/src.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/frontend/src/pages/welcome.setup.vue | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/packages/frontend/src/pages/welcome.setup.vue b/packages/frontend/src/pages/welcome.setup.vue
+index 0c06f96..15a7023 100644
+--- a/packages/frontend/src/pages/welcome.setup.vue
++++ b/packages/frontend/src/pages/welcome.setup.vue
+@@ -15,7 +15,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 				</defs>
+ 
+ 				<g transform="translate(427, 150) scale(1, 1) translate(-427, -150)">
+-					<path d="" fill="url(#linear)" opacity="0.4">
++					<path d="M0 0L 0 220Q 213.5 260 427 230T 854 255L 854 0 Z" fill="url(#linear)" opacity="0.4">
+ 						<animate
+ 							attributeName="d"
+ 							dur="20s"
+@@ -28,7 +28,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 						>
+ 						</animate>
+ 					</path>
+-					<path d="" fill="url(#linear)" opacity="0.4">
++					<path d="M0 0L 0 235Q 213.5 280 427 250T 854 260L 854 0 Z" fill="url(#linear)" opacity="0.4">
+ 						<animate
+ 							attributeName="d"
+ 							dur="20s"
+-- 
+2.53.0
+

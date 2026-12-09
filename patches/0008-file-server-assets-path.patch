@@ -1,0 +1,37 @@
+From 6e2fc5d0a74eb129a9286a133840f2b22ff8fa42 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 18:31:24 +0800
+Subject: [PATCH 08/14] File server: fallback images from src/server/assets
+
+FileServerService looks for its images (dummy.png, served for
+/files/app-default.jpg and as the ?fallback answer for missing or broken
+drive files and proxied images) in packages/backend/src/server/file/assets,
+which does not exist in this release: the images are in
+packages/backend/src/server/assets. /files/app-default.jpg answered 500 and
+fallback requests 404. The path now points at the directory that has them
+(the Dopame OS package ships it).
+
+Check: fetch('/files/app-default.jpg') in the app page: 500 before, 200
+after.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/backend/src/server/FileServerService.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/packages/backend/src/server/FileServerService.ts b/packages/backend/src/server/FileServerService.ts
+index 4a5ac79..04b1aec 100644
+--- a/packages/backend/src/server/FileServerService.ts
++++ b/packages/backend/src/server/FileServerService.ts
+@@ -48,7 +48,7 @@ export class FileServerService {
+ 		private loggerService: LoggerService,
+ 	) {
+ 		this.logger = this.loggerService.getLogger('server', 'gray');
+-		this.assets = resolve(this.config.rootDir, 'packages/backend/src/server/file/assets');
++		this.assets = resolve(this.config.rootDir, 'packages/backend/src/server/assets');
+ 		this.fileResolver = new FileServerFileResolver(
+ 			this.driveFilesRepository,
+ 			this.fileInfoService,
+-- 
+2.53.0
+

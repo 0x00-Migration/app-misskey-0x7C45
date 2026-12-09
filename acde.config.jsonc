@@ -9,7 +9,43 @@
   // icon: a freedesktop icon name (application-x-executable, accessories-calculator …) or an .svg / .png in the project (like "icon.svg"),
   // copied into the package at build time.
   "icon": "internet-chat",
-  "entry": "index.html",
+  // "/": pages come from the backend (Misskey renders its HTML shell server-side, with the instance's meta inlined).
+  "entry": "/",
+  "multiple": true,
+  "size": [1200, 800],
+  // public: the built frontend as the app's own files at /vite/ and /embed_vite/ (scripts/public-files.sh). The
+  // runtime loads ES modules (Misskey's boot loader imports /vite/<lang>/…) only from the app's files, never from the
+  // backend; a path that is no file here goes to the backend.
+  "public": "vendor/public",
+  // lifetime "app": one backend for all windows, kept across page reloads (the default, "window", restarts it on
+  // every reload; Misskey with its database takes seconds to start). Only a speed-up: sessions that ignore it restart
+  // the backend per reload, and src/backend/shutdown.ts makes that SIGTERM clean.
+  // files: what upstream's built server reads at run time (rootDir = upstream/, found by walking up to packages/),
+  // PostgreSQL and Valkey. Sizes: docs/superpowers/notes/2026-12-09-package.md.
+  "backend": {
+    "entry": "src/server.ts",
+    "lifetime": "app",
+    "files": [
+      "upstream/package.json",
+      "upstream/node_modules",
+      "upstream/built/meta.json",
+      "upstream/built/_frontend_vite_/manifest.json",
+      "upstream/built/_frontend_vite_/loader",
+      "upstream/built/_frontend_embed_vite_/manifest.json",
+      "upstream/built/_frontend_embed_vite_/loader",
+      "upstream/built/_frontend_dist_",
+      "upstream/built/_sw_dist_",
+      "upstream/packages/backend/package.json",
+      "upstream/packages/backend/node_modules",
+      "upstream/packages/backend/built",
+      "upstream/packages/backend/migration",
+      "upstream/packages/backend/assets",
+      "upstream/packages/frontend/assets",
+      "node_modules/@embedded-postgres/linux-x64/native",
+      "vendor/valkey/bin",
+      "vendor/valkey/COPYING"
+    ]
+  },
   // capabilities: the system features the app uses. "fs": true gives the app's private folder and the folders the user
   // picks for it; name public places in fs.roots, and declaring one is what gives the app access to it:
   // "fs": { "roots": ["documents"] }

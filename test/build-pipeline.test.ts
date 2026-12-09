@@ -16,8 +16,8 @@ describe('build pipeline', () => {
 		expect(gitlink).toBe(pinned);
 	});
 
-	test('postinstall builds Valkey and upstream', () => {
-		expect(pkg.scripts.postinstall).toBe('sh scripts/valkey.sh && sh scripts/build-upstream.sh');
+	test('postinstall builds Valkey and upstream, then the app files', () => {
+		expect(pkg.scripts.postinstall).toBe('sh scripts/valkey.sh && sh scripts/build-upstream.sh && sh scripts/public-files.sh');
 	});
 
 	test('only the bundled PostgreSQL is a root dependency, and its postinstall is trusted', () => {

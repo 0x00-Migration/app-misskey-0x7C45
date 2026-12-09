@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "postinstall": "sh scripts/valkey.sh && sh scripts/build-upstream.sh",
+    "postinstall": "sh scripts/valkey.sh && sh scripts/build-upstream.sh && sh scripts/public-files.sh",
     "dev": "acdev dev",
     "build": "acdev build",
     "check": "acdev check"

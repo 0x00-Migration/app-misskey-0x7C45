@@ -1,0 +1,38 @@
+From 9233c87c51262d9cc88bc8dc3280256d3252b2bd Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 17:52:01 +0800
+Subject: [PATCH 4/5] Uploaded files: MISSKEY_FILES_DIR sets their directory
+
+InternalStorageService keeps uploaded drive files (and their thumbnails and
+webpublic versions) in <rootDir>/files, inside the install directory. In a
+Dopame app package that directory is read-only; the app's writable data
+lives in $ACDE_APP_DATA. With MISSKEY_FILES_DIR set, files go there instead
+(created on the first save, as before). Unset, nothing changes.
+
+Regression check: grep -c MISSKEY_FILES_DIR packages/backend/built/*.js
+finds it in one chunk; uploading an image in the app writes it under
+$ACDE_APP_DATA/files.
+---
+ packages/backend/src/core/InternalStorageService.ts | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/packages/backend/src/core/InternalStorageService.ts b/packages/backend/src/core/InternalStorageService.ts
+index 1f2f543..e25d2f5 100644
+--- a/packages/backend/src/core/InternalStorageService.ts
++++ b/packages/backend/src/core/InternalStorageService.ts
+@@ -18,7 +18,11 @@ export class InternalStorageService {
+ 		@Inject(DI.config)
+ 		private config: Config,
+ 	) {
+-		this.path = Path.resolve(this.config.rootDir, 'files');
++		// MISSKEY_FILES_DIR: where uploaded files go when the install directory is read-only (an app package whose
++		// writable data lives elsewhere). Unset: <rootDir>/files, as before. Created on the first save, as before.
++		this.path = process.env.MISSKEY_FILES_DIR
++			? Path.resolve(process.env.MISSKEY_FILES_DIR)
++			: Path.resolve(this.config.rootDir, 'files');
+ 	}
+ 
+ 	@bindThis
+-- 
+2.53.0
+

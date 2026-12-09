@@ -1,0 +1,78 @@
+From 6a49509021694d9f701df32208f8d76c52929a61 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 17:15:59 +0800
+Subject: [PATCH 3/3] Build only three languages: ja-JP, en-US, zh-CN
+
+The frontend locale inliner writes a full copy of the frontend bundle per
+language (about 7 MB each): with all 28 languages built/_frontend_vite_ was
+201 MB. packages/i18n's languages list is the one source for the inliner,
+the vite _LANGS_ define, the LANGS list the server puts in the page and the
+locale JSON files, so trimming it there trims all of them.
+
+Kept: ja-JP (the source every other language falls back to), en-US and
+zh-CN. The boot loader is unchanged: it uses the browser's language when it
+is one of these (or its primary subtag matches), otherwise en-US. A user who
+had picked another language gets en-US.
+---
+ packages/i18n/src/const.ts | 28 +++-------------------------
+ packages/i18n/src/index.ts |  1 -
+ 2 files changed, 3 insertions(+), 26 deletions(-)
+
+diff --git a/packages/i18n/src/const.ts b/packages/i18n/src/const.ts
+index bb690e7..1608615 100644
+--- a/packages/i18n/src/const.ts
++++ b/packages/i18n/src/const.ts
+@@ -3,35 +3,13 @@
+  * SPDX-License-Identifier: AGPL-3.0-only
+  */
+ 
++// Dopame: only Japanese (the source language), English and Simplified Chinese are built. Every language here is a
++// full copy of the frontend bundle (about 7 MB each), so the 28 upstream languages made the app about 200 MB bigger.
++// The boot loader picks the browser's language when it is in this list and falls back to en-US otherwise.
+ export const languages = [
+-	'ar-SA',
+-	'ca-ES',
+-	'cs-CZ',
+-	'da-DK',
+-	'de-DE',
+ 	'en-US',
+-	'es-ES',
+-	'fr-FR',
+-	'id-ID',
+-	'it-IT',
+ 	'ja-JP',
+-	'ja-KS',
+-	'kab-KAB',
+-	'kn-IN',
+-	'ko-KR',
+-	'nl-NL',
+-	'no-NO',
+-	'pl-PL',
+-	'pt-PT',
+-	'ru-RU',
+-	'sk-SK',
+-	'th-TH',
+-	'tr-TR',
+-	'ug-CN',
+-	'uk-UA',
+-	'vi-VN',
+ 	'zh-CN',
+-	'zh-TW',
+ ] as const;
+ 
+ export const primaries = {
+diff --git a/packages/i18n/src/index.ts b/packages/i18n/src/index.ts
+index f61905e..e9afd9f 100644
+--- a/packages/i18n/src/index.ts
++++ b/packages/i18n/src/index.ts
+@@ -76,7 +76,6 @@ function build(): Record<Language, Locale> {
+ 			case 'ja-JP':
+ 				a[key] = v as Locale;
+ 				break;
+-			case 'ja-KS':
+ 			case 'en-US':
+ 				a[key] = merge<Locale>(locales['ja-JP'] as Locale, v);
+ 				break;
+-- 
+2.53.0
+

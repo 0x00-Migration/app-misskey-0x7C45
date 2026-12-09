@@ -1,0 +1,3 @@
+[test]
+# Only this repository's tests: upstream/ has its own (vitest) suites, which bun test must not pick up.
+root = "test"

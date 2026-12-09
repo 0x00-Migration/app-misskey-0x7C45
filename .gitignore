@@ -1,5 +1,7 @@
 node_modules/
 .acde/
+# built by scripts/valkey.sh (postinstall)
+vendor/
 # .acde-sdk/ is not ignored: package.json depends on file:./.acde-sdk, so CI needs it in the repository
 
 # secrets (this repository is public)

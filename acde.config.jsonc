@@ -8,7 +8,7 @@
   "label": "Misskey",
   // icon: a freedesktop icon name (application-x-executable, accessories-calculator …) or an .svg / .png in the project (like "icon.svg"),
   // copied into the package at build time.
-  "icon": "internet-chat",
+  "icon": "dopame-chat",
   // "/": pages come from the backend (Misskey renders its HTML shell server-side, with the instance's meta inlined).
   "entry": "/",
   "multiple": true,

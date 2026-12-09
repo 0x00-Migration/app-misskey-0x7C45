@@ -2,7 +2,7 @@
 // starts and waits only about 10 s for it to listen; Misskey's first start (initdb, 351 migrations, Nest boot) takes
 // 8–9 s on a fast machine and more on a slower one, after which the window showed "http://acde.local/: Failed to
 // fetch" and stayed there. So the backend listens at once with this server: pages get a small "starting" page that
-// reloads itself, API calls a 503, WebSocket upgrades are refused; once Misskey is ready to listen, this server closes
+// reloads itself once Misskey answers, API calls a 503, WebSocket upgrades are refused; once Misskey is ready to listen, this server closes
 // and Misskey takes the same socket.
 import http from 'node:http';
 import type { Socket } from 'node:net';
@@ -24,7 +24,16 @@ p{margin:0;opacity:.75}
 <h1>Misskey 正在启动… / Misskey is starting…</h1>
 <p>第一次启动要准备数据库，大约半分钟。 / The first start sets up its database (about half a minute).</p>
 </main>
-<script>setTimeout(function () { location.reload(); }, 1000);</script>
+<script>
+// Reload only once Misskey answers (not this placeholder's 503): a request that fails meanwhile (the moment the socket
+// passes to Misskey) is tried again, instead of a reload landing on the runtime's error page.
+(function poll() {
+  setTimeout(function () {
+    fetch('/api/meta', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', cache: 'no-store' })
+      .then(function (r) { if (r.status === 503) poll(); else location.reload(); }, poll);
+  }, 1000);
+})();
+</script>
 </body></html>
 `;
 

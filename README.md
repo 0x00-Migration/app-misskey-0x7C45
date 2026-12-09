@@ -55,6 +55,7 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 | `0008-file-server-assets-path` | 文件服务的备用图片目录改成 `src/server/assets` | 原代码找 `src/server/file/assets`，这个版本里不存在：`/files/app-default.jpg` 返回 500、`?fallback` 返回 404 |
 | `0009-retention-heatmap-without-data` | 留存热力图没有数据点时返回透明色 | 新实例没有留存数据，每次打开控制面板仪表盘都报 `TypeError … reading 'v'`（未处理的 Promise 拒绝） |
 | `0015-system-accounts-created-once` | 同一进程里并发获取系统账号（`system.actor` 等）时只创建一次；别的进程先建好了就用那个 | 首次设置向导改实例名时，两处同时创建，撞唯一键，后端日志出现未处理的 Promise 拒绝（复现：并发 5 次 `admin/update-meta` 得 8 条，改后 0 条） |
+| `0017-follow-button-stream-race` | 关注按钮：流式推送的 `follow` 事件比 HTTP 响应先到时，不再把「等待中」标记设回去 | 服务器处理请求时就推送事件，负载高时事件先到，按钮一直停在「Processing...」直到刷新（关注其实已成功；稳定性检查里出现过一次） |
 
 **应用自己的选择**
 

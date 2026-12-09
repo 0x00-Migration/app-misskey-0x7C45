@@ -1,0 +1,46 @@
+From c094c0d68343a07a64aa83dd02b9d6c55bc92e2a Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Wed, 9 Dec 2026 21:38:04 +0800
+Subject: [PATCH] Follow button: no endless "Processing..." when the stream is
+ faster
+
+After following/create returns, MkFollowButton sets
+hasPendingFollowRequestFromYou and shows "Processing..." until the main
+stream's 'follow' event (onFollowChange) reports the follow. The server
+publishes that event while it handles the request, so the event can
+arrive before the HTTP response: onFollowChange then set isFollowing
+(and cleared the pending flag) first, the response set the pending flag
+again afterwards, and the button showed "Processing..." with a spinner
+until the page was reloaded (the template checks the pending flag before
+isFollowing). Seen in the Dopame OS app's stability check under load
+(the follow had succeeded: "Follow request accepted" was in the
+notifications, the button never became "Followed"). The pending flag is
+now set only when the follow is not already known.
+
+Regression check: follow a local account from its profile (confirm OK):
+the button turns into "Followed" (youFollowing) and stays so
+(quality/stability.e2e.ts and the e2e follow test wait for it).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/frontend/src/components/MkFollowButton.vue | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/packages/frontend/src/components/MkFollowButton.vue b/packages/frontend/src/components/MkFollowButton.vue
+index 2c70c9b..0b4bc47 100644
+--- a/packages/frontend/src/components/MkFollowButton.vue
++++ b/packages/frontend/src/components/MkFollowButton.vue
+@@ -146,7 +146,9 @@ async function onClick() {
+ 				...props.user,
+ 				withReplies: prefer.s.defaultFollowWithReplies,
+ 			});
+-			hasPendingFollowRequestFromYou.value = true;
++			// Dopame OS: the main stream's 'follow' event (onFollowChange) can arrive before this response; it has set
++			// isFollowing then, and a pending request set now would show "Processing..." for good.
++			if (!isFollowing.value) hasPendingFollowRequestFromYou.value = true;
+ 
+ 			if ($i == null) {
+ 				wait.value = false;
+-- 
+2.53.0
+

@@ -15,8 +15,8 @@
 //   - A backend that finds the name taken connects to it and reuses the owner's services: the owner answers with its
 //     socket paths once they are ready (a reuser arriving during startup waits for that). The reuser keeps the
 //     connection open; when it closes (the owner stopped or died) the reuser's `lost` promise resolves. The services
-//     cannot outlive their owner (the runtime ends a backend's whole process group and removes its socket directory),
-//     so a reuser whose services are lost should exit and let the runtime start it again: it then becomes the owner.
+//     are not usable without their owner (the runtime removes its socket directory when it stops), so a reuser whose
+//     services are lost should exit and let the runtime start it again: it then becomes the owner.
 //   - A reuser's stop() only drops its connection. The owner's stop() stops the services, even if reusers are still
 //     connected (they get `lost`).
 //   - A new owner first ends what a dead owner left behind: any process whose executable is postgres or valkey-server
@@ -227,8 +227,13 @@ interface Child {
 	running: boolean;
 }
 
+// Services run in a process group of their own (detached). The runtime stops a backend by signalling its whole
+// process group: in the backend's group, Valkey and PostgreSQL would get that SIGTERM at the same moment as the backend
+// and quit under the app while it still serves its last requests (its clients then log connection errors). Outside it,
+// only the owner's stop() stops them, after the app has stopped. A backend SIGKILLed before stop() leaves them running
+// until the next owner ends them (see above).
 function startChild(name: string, file: string, args: string[], log: (line: string) => void): Child {
-	const child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+	const child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 	const entry: Child = { name, process: child, running: true, exited: Promise.resolve('') };
 	for (const stream of [child.stdout, child.stderr]) {
 		let rest = '';

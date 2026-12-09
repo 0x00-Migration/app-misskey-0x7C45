@@ -106,7 +106,8 @@ export async function waitPastStarting(app: AppWindow, timeoutMs = 180_000): Pro
     try {
       const starting = await app.evaluate<boolean>(`!!document.getElementById('acde-misskey-starting')`);
       if (starting) seen = true;
-      return !starting && await app.evaluate<boolean>("document.readyState !== 'loading'");
+      // Misskey's own page: its client mounted (#misskey_app, made by boot/common.ts).
+      return !starting && await app.evaluate<boolean>("!!document.getElementById('misskey_app')");
     } catch {
       return false;
     }
@@ -349,7 +350,7 @@ export function signedIn(app: AppWindow) {
 
 // The first-start setup page: the administrator account, then the setup wizard (instance name), as a person does it.
 export async function setUpAdmin(app: AppWindow, instanceName = 'Dopame Misskey'): Promise<void> {
-  await expect(setupPage(app)).toBeVisible({ timeout: 90_000 });
+  await afterReload(() => expect(setupPage(app)).toBeVisible({ timeout: 90_000 }), 120_000);
   await app.getByRole('textbox', { name: 'Username' }).fill(ADMIN);
   await app.getByRole('textbox', { name: 'Password' }).fill(PASSWORD);
   await app.getByRole('button', { name: 'Next' }).click();
@@ -401,8 +402,9 @@ export async function useAccount(app: AppWindow, account: Account): Promise<void
 // (the data directory of an earlier test or pass) by signing in. Returns the administrator's account.
 export async function ensureAdmin(app: AppWindow): Promise<Account> {
   // Whatever the page shows first: the setup page, a timeline, or the entrance page of a signed-out window.
-  await expect(setupPage(app).or(signedIn(app)).or(app.getByRole('button', { name: 'Sign In' })).first())
-    .toBeVisible({ timeout: 90_000 });
+  // (Misskey's boot loader may reload the page once more after the starting page.)
+  await afterReload(() => expect(setupPage(app).or(signedIn(app)).or(app.getByRole('button', { name: 'Sign In' })).first())
+    .toBeVisible({ timeout: 90_000 }), 120_000);
   if (await setupPage(app).isVisible()) await setUpAdmin(app);
   const admin = await signInToken(app, ADMIN);
   if ((await storedAccount(app))?.id !== admin.id) await useAccount(app, admin);

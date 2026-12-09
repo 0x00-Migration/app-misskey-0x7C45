@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import {
-  ADMIN, api, clickUntil, createUser, ensureAdmin, fileHome, goHome, makePng, noteWith, openSecondWindow, ownNote, pageErrors, postNote,
+  afterReload, ADMIN, api, clickUntil, createUser, ensureAdmin, fileHome, goHome, makePng, noteWith, openSecondWindow, ownNote, pageErrors, postNote,
   RUN, setUpAdmin, setupPage, signedIn, storedAccount, unhandled, useAccount, withApp,
 } from './helpers';
 
@@ -30,7 +30,7 @@ test('first account becomes admin', async () => {
     await withApp(fresh, async session => {
       const { app } = session;
       // A new data directory: Misskey's setup page, no account yet.
-      await expect(setupPage(app)).toBeVisible({ timeout: 90_000 });
+      await afterReload(() => expect(setupPage(app)).toBeVisible({ timeout: 90_000 }), 120_000);
       expect((await api<{ requireSetup: boolean }>(app, 'meta', {}, null)).requireSetup).toBe(true);
       await setUpAdmin(app);
 
@@ -183,7 +183,7 @@ test('data survives a full restart', async () => {
   await withApp(home, async session => {
     const { app } = session;
     // Still signed in as the administrator, without signing in again.
-    await expect(signedIn(app)).toBeVisible({ timeout: 90_000 });
+    await afterReload(() => expect(signedIn(app)).toBeVisible({ timeout: 90_000 }), 120_000);
     expect((await storedAccount(app))?.username).toBe(ADMIN);
     await goHome(app);
     const note = noteWith(app, text).first();

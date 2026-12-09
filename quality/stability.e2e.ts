@@ -6,7 +6,7 @@ import { expect, test } from 'acdev/test';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  ADMIN, alive, api, backendLines, backendPids, createUser, dataDirOf, ensureAdmin, fileHome, goHome, goto, launchApp,
+  afterReload, ADMIN, alive, api, backendLines, backendPids, createUser, dataDirOf, ensureAdmin, fileHome, goHome, goto, launchApp,
   makePng, noteWith, ownNote, pageErrors, postNote, processesOf, RUN, signedIn, storedAccount, unhandled, withApp,
   type AppSession,
 } from '../e2e/helpers';
@@ -87,7 +87,7 @@ test.if(ENABLED)('data is kept across a full quit; closing the last window shuts
   // 2. Reopen: still signed in, everything there. Then close the app's last window, and open it again.
   await withApp(home, async session => {
     const { app } = session;
-    await expect(signedIn(app)).toBeVisible({ timeout: 90_000 });
+    await afterReload(() => expect(signedIn(app)).toBeVisible({ timeout: 90_000 }), 120_000);
     // The full quit stopped PostgreSQL cleanly.
     expect(pgStartState(session)).toMatch(/^database system was shut down at/);
     note(`PostgreSQL on reopen: ${pgStartState(session)}`);
@@ -122,7 +122,7 @@ test.if(ENABLED)('data is kept across a full quit; closing the last window shuts
     note(`backend after the last window closed (no postgres/valkey of the data directory left):\n${shutdownLines(session).join('\n')}`);
 
     const again = await session.acde.open('misskey', { timeout: 120_000 });
-    await expect(signedIn(again)).toBeVisible({ timeout: 90_000 });
+    await afterReload(() => expect(signedIn(again)).toBeVisible({ timeout: 90_000 }), 120_000);
     await goHome(again);
     await expect(noteWith(again, text).first()).toBeVisible({ timeout: 30_000 });
     note(`reopened after closing the last window: signed in, the note shown (backend starts: ${backendPids(session).length})`);
@@ -165,7 +165,7 @@ test.if(ENABLED)('backend killed with SIGKILL: the next start ends the orphans a
 
   await withApp(home, async session => {
     const { app } = session;
-    await expect(signedIn(app)).toBeVisible({ timeout: 90_000 });
+    await afterReload(() => expect(signedIn(app)).toBeVisible({ timeout: 90_000 }), 120_000);
     note(`PostgreSQL on the next start: ${pgStartState(session)}`);
     await goHome(app);
     await expect(noteWith(app, text).first()).toBeVisible({ timeout: 30_000 });

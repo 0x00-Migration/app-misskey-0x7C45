@@ -13,7 +13,7 @@ import { expect, test } from 'acdev/test';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  ADMIN, APP, api, goHome, keepEvidence, launchApp, makePng, noteWith, pageErrors, postNote, processesOf, RUN, setUpAdmin,
+  afterReload, ADMIN, APP, api, goHome, keepEvidence, launchApp, makePng, noteWith, pageErrors, postNote, processesOf, RUN, setUpAdmin,
   setupPage, signedIn, storedAccount, unhandled, type AppSession,
 } from '../e2e/helpers';
 
@@ -62,7 +62,7 @@ test.if(Boolean(XDG))('the installed package sets up, posts an image, and keeps 
     const { app } = session;
     note(`backend: ${backendCommand()}`);
     expect(backendCommand()).toContain(join(XDG!, 'acde', 'packages', APP));
-    await expect(setupPage(app)).toBeVisible({ timeout: 120_000 });
+    await afterReload(() => expect(setupPage(app)).toBeVisible({ timeout: 90_000 }), 120_000);
     await setUpAdmin(app);
     expect(await api<{ isAdmin: boolean }>(app, 'i')).toMatchObject({ isAdmin: true });
     note('setup page shown, administrator created');
@@ -81,7 +81,7 @@ test.if(Boolean(XDG))('the installed package sets up, posts an image, and keeps 
 
   await withInstalled(home, async session => {
     const { app } = session;
-    await expect(signedIn(app)).toBeVisible({ timeout: 120_000 });
+    await afterReload(() => expect(signedIn(app)).toBeVisible({ timeout: 90_000 }), 120_000);
     expect((await storedAccount(app))?.username).toBe(ADMIN);
     await goHome(app);
     const img = noteWith(app, text).first().getByRole('img', { name: `installed-${RUN}.png` });

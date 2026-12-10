@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Thu, 10 Dec 2026 13:40:00 +0800
+Subject: [PATCH] Page: load the Dopame OS app actions' handlers
+
+The Dopame OS app declares actions (acde.config.jsonc "actions": post a
+note, read a timeline, follow, react, ...) that the system agent and
+other agents call; the page answers them through the runtime's
+acde:actions module. Their handlers are a small module of the Dopame
+adapter (src/page/actions.ts in the app's repository), shipped as the
+app's own file /dopame/actions.js. Misskey's page shell now loads it with
+one <script type="module"> after the boot loader. It registers the
+handlers and otherwise does nothing: outside the Dopame runtime the
+import of acde:actions fails and the module stops. It does not touch
+Misskey's client.
+
+Regression check: open the app: the page boots as before; acdev action
+misskey get_me answers the signed-in account (e2e/actions.e2e.ts).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/backend/src/server/web/views/base.tsx | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/packages/backend/src/server/web/views/base.tsx b/packages/backend/src/server/web/views/base.tsx
+index ed7e2b6..0ddbd64 100644
+--- a/packages/backend/src/server/web/views/base.tsx
++++ b/packages/backend/src/server/web/views/base.tsx
+@@ -88,6 +88,9 @@ export function Layout(props: PropsWithChildren<CommonProps<{
+ 					{safeClientCtxJson != null ? <script type="application/json" id="misskey_clientCtx" data-generated-at={now}>{safeClientCtxJson}</script> : null}
+ 
+ 					{props.frontendBootloaderJs != null ? <script>{props.frontendBootloaderJs}</script> : <script src="/vite/loader/boot.js"></script>}
++
++					{/* Dopame OS: the app actions' handlers (the app's own file /dopame/actions.js; src/page/actions.ts there) */}
++					<script type="module" src="/dopame/actions.js"></script>
+ 				</head>
+ 				<body>
+ 					<noscript>
+-- 
+2.47.0
+

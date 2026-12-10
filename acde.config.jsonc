@@ -67,5 +67,438 @@
   // requests: the private requests the app accepts (another app calls open('misskey', { kind: '<name>' }));
   // schemes: the URL schemes whose links it opens (lower case, without the colon).
   "requests": [],
-  "schemes": []
+  "schemes": [],
+  // actions: what the system agent (and other agents) can ask of the app. The page answers them
+  // (src/page/actions.ts, loaded by patch 0018 and the starting page) with Misskey's own API and the token of the
+  // account signed in in the app's windows; nobody signed in: not_signed_in. Argument checks and answers:
+  // src/page/actions-core.ts (test/actions.test.ts keeps the two in step).
+  "actions": [
+    {
+      "name": "get_me",
+      "description": "Who is signed in to Misskey in this app: username, display name, profile text, note/follower/following counts and whether the account is an administrator. Refused with not_signed_in when nobody is signed in.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string",
+            "description": "@username (or @username@host)"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notesCount": {
+            "type": "integer"
+          },
+          "followersCount": {
+            "type": "integer"
+          },
+          "followingCount": {
+            "type": "integer"
+          },
+          "isAdmin": {
+            "type": "boolean"
+          },
+          "isModerator": {
+            "type": "boolean"
+          }
+        }
+      },
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "post_note",
+      "description": "Posts a note (a Misskey post) as the signed-in account; it appears in the timelines at once. visibility: public (default; everyone), home (only home timelines of followers and the account's profile), followers (followers only). cw: an optional content warning that hides the text behind it. replyId: answer that note instead of a new thread.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 3000,
+            "description": "The note's text (Misskey MFM: plain text, @mentions, #hashtags, URLs)"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "public",
+              "home",
+              "followers"
+            ],
+            "default": "public"
+          },
+          "cw": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Content warning shown instead of the text until opened"
+          },
+          "localOnly": {
+            "type": "boolean",
+            "description": "Do not federate the note to other servers"
+          },
+          "replyId": {
+            "type": "string",
+            "description": "Id of the note this one replies to"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "description": "A note: id, createdAt, user (@username), userName, text, cw, visibility, reactions, repliesCount, renoteCount, files (count), url (/notes/<id>), replyId and renote when present"
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false
+      }
+    },
+    {
+      "name": "get_timeline",
+      "description": "Reads the latest notes of a timeline, newest first. timeline: home (default; the account's own notes and those of accounts it follows), local (everyone on this server), social (home + local) or global (this server and the federation). The server may turn local/global off for a role (answer: unavailable).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "timeline": {
+            "type": "string",
+            "enum": [
+              "home",
+              "local",
+              "social",
+              "global"
+            ],
+            "default": "home"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "How many, newest first (1-50, default 10)"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "timeline": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A note: id, createdAt, user (@username), userName, text, cw, visibility, reactions, repliesCount, renoteCount, files (count), url (/notes/<id>), replyId and renote when present"
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "search_notes",
+      "description": "Searches notes by words in their text (newest first). Misskey allows note search only to roles with the policy \"Can search notes\" (off by default, also for the administrator: Control Panel > Roles); without it the answer is the error unavailable.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Words to look for"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "How many, newest first (1-50, default 10)"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A note: id, createdAt, user (@username), userName, text, cw, visibility, reactions, repliesCount, renoteCount, files (count), url (/notes/<id>), replyId and renote when present"
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "get_notifications",
+      "description": "Lists the signed-in account's latest notifications (new followers, follow requests, mentions, replies, renotes, reactions, ...), newest first. They stay unread in the window.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "How many, newest first (1-50, default 10)"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "notifications": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "id, type (follow, mention, reply, renote, reaction, receiveFollowRequest, ...), createdAt, user (@username), note {id, text, url} and reaction when present"
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "search_users",
+      "description": "Finds accounts by username or display name; use it to get the username or id that follow_user and unfollow_user take.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Part of a username or display name"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10,
+            "description": "How many, newest first (1-50, default 10)"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string",
+                  "description": "@username (or @username@host)"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "follow_user",
+      "description": "Follows an account as the signed-in account (give username or userId). A locked account gets a follow request instead (requested: true). Already following: answers changed: false.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "The account: alice, @alice or @alice@example.com"
+          },
+          "userId": {
+            "type": "string",
+            "description": "Or its Misskey id (from search_users or a note's user)"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string",
+            "description": "@username (or @username@host)"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "following": {
+            "type": "boolean"
+          },
+          "requested": {
+            "type": "boolean"
+          },
+          "changed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false
+      }
+    },
+    {
+      "name": "unfollow_user",
+      "description": "Stops following an account (give username or userId). Not following it: answers changed: false. Undone by follow_user (a locked account must accept again).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "The account: alice, @alice or @alice@example.com"
+          },
+          "userId": {
+            "type": "string",
+            "description": "Or its Misskey id (from search_users or a note's user)"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string",
+            "description": "@username (or @username@host)"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "following": {
+            "type": "boolean"
+          },
+          "changed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": true
+      }
+    },
+    {
+      "name": "react_to_note",
+      "description": "Adds the signed-in account's reaction to a note: one Unicode emoji (like 👍 or ❤️) or a custom emoji of this server as :name:. One reaction per note and account: a different one replaces the earlier one; the same one again is the error already_reacted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "noteId": {
+            "type": "string",
+            "description": "The note's id (from get_timeline, search_notes or post_note)"
+          },
+          "reaction": {
+            "type": "string",
+            "description": "👍, ❤️, … or :custom_emoji:"
+          }
+        },
+        "required": [
+          "noteId",
+          "reaction"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "noteId": {
+            "type": "string"
+          },
+          "reaction": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false
+      }
+    }
+  ]
 }

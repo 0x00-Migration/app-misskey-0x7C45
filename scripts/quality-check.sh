@@ -93,8 +93,8 @@ for n in 1 2; do
   else
     fail "pass $n: acdev test e2e/ failed: $(summary "$dir/test.log"); see $dir/test.log"
   fi
-  # 5 tests, one session each, and "data survives a full restart" a second one.
-  sessions_ok "$dir/logs" 6 "pass $n"
+  # 6 tests (core.e2e.ts and actions.e2e.ts), one session each, and "data survives a full restart" a second one.
+  sessions_ok "$dir/logs" 7 "pass $n"
   scan_logs "$dir/logs" "pass $n"
   inits=$(backend_lines "$dir/logs" '\[services\] initdb' | wc -l)
   want=$([ $n = 1 ] && echo 2 || echo 1)

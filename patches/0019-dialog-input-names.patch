@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Thu, 10 Dec 2026 13:40:00 +0800
+Subject: [PATCH] Dialog text fields: the dialog's title names the field
+
+The text field of a dialog (os.inputText: Control Panel > Users > "Add
+a user", renaming a file or a clip, ...) is an MkInput without a label
+slot, so it had no accessible name (only a placeholder, when the caller
+gave one). Screen readers announced a bare "text field", and an agent
+working the UI by role and name (the Dopame system agent, the end-to-end
+tests) could not tell such fields apart. MkInput takes an optional
+accessibleName, used as aria-label when there is no label slot, and the
+dialog passes its title (or the placeholder). The look does not change.
+
+Regression check: Control Panel > Users > Add a user: the field is a
+textbox named "Username" (acdev inspect --find Username).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/frontend/src/components/MkDialog.vue | 2 +-
+ packages/frontend/src/components/MkInput.vue  | 3 +++
+ 2 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/packages/frontend/src/components/MkDialog.vue b/packages/frontend/src/components/MkDialog.vue
+index c5cb0f3..9025769 100644
+--- a/packages/frontend/src/components/MkDialog.vue
++++ b/packages/frontend/src/components/MkDialog.vue
+@@ -22,7 +22,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 		</div>
+ 		<header v-if="title" :class="$style.title" class="_selectable"><Mfm :text="title"/></header>
+ 		<div v-if="text" :class="$style.text" class="_selectable"><Mfm :text="text"/></div>
+-		<MkInput v-if="input" v-model="inputValue" autofocus :type="input.type || 'text'" :placeholder="input.placeholder || undefined" :autocomplete="input.autocomplete" @keydown="onInputKeydown">
++		<MkInput v-if="input" v-model="inputValue" autofocus :accessibleName="title || input.placeholder || null" :type="input.type || 'text'" :placeholder="input.placeholder || undefined" :autocomplete="input.autocomplete" @keydown="onInputKeydown">
+ 			<template v-if="input.type === 'password'" #prefix><i class="ti ti-lock"></i></template>
+ 			<template #caption>
+ 				<span v-if="okButtonDisabledReason === 'charactersExceeded'" v-text="i18n.tsx._dialog.charactersExceeded({ current: (inputValue as string)?.length ?? 0, max: input.maxLength ?? 'NaN' })"></span>
+diff --git a/packages/frontend/src/components/MkInput.vue b/packages/frontend/src/components/MkInput.vue
+index 655491a..5231364 100644
+--- a/packages/frontend/src/components/MkInput.vue
++++ b/packages/frontend/src/components/MkInput.vue
+@@ -15,6 +15,7 @@ SPDX-License-Identifier: AGPL-3.0-only
+ 			:class="$style.inputCore"
+ 			:type="type"
+ 			:aria-labelledby="slots.label ? labelId : undefined"
++			:aria-label="!slots.label && accessibleName ? accessibleName : undefined"
+ 			:disabled="disabled"
+ 			:required="required"
+ 			:readonly="readonly"
+@@ -86,6 +87,8 @@ const props = defineProps<{
+ 	manualSave?: boolean;
+ 	small?: boolean;
+ 	large?: boolean;
++	// The field's name when it has no label slot (a dialog's text field: the dialog's title).
++	accessibleName?: string | null;
+ }>();
+ 
+ // The label slot names the field (aria-labelledby): the label is a <div>, not a <label for>.
+-- 
+2.47.0
+

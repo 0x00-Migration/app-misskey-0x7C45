@@ -9,6 +9,8 @@
 #
 # Run by the root package.json "postinstall" after scripts/build-upstream.sh; takes well under a second, so it runs
 # every time (the upstream build may have replaced the files).
+#
+# Also vendor/public/dopame/actions.js: the app actions' page module (bun build of src/page/actions.ts).
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -27,5 +29,9 @@ mkdir -p "$out.tmp"
 cp -Rl "$built/_frontend_vite_" "$out.tmp/vite"
 cp -Rl "$built/_frontend_embed_vite_" "$out.tmp/embed_vite"
 rm -rf "$out"
+# The app actions' page module (src/page/actions.ts; patch 0018 and the starting page load it as /dopame/actions.js).
+# acde:actions stays an import: the runtime provides it.
+bun build "$root/src/page/actions.ts" --target browser --format esm --minify --external 'acde:*' \
+  --outfile "$out.tmp/dopame/actions.js" >/dev/null
 mv "$out.tmp" "$out"
 echo "public-files: vendor/public ($(du -sh "$out" | cut -f1))"

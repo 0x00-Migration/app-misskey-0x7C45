@@ -1,7 +1,8 @@
 // The starting page, for a backend whose Misskey is not listening yet when a page load has waited long enough (the
 // first start: initdb and 351 migrations; a slow machine). It listens on a private socket; the front door
 // (front-door.ts) sends it a connection when the hold for Misskey runs out, and the page's own probe at once. Pages get
-// a small "starting" page that shows what the backend is doing and reloads itself once Misskey answers, API calls a 503
+// a small "starting" page that shows what the backend is doing and reloads itself once Misskey answers (and loads the
+// app actions' handlers, src/page/actions.ts, so an action that started the app is answered from here too), API calls a 503
 // with that phase, WebSocket upgrades are refused. Every answer closes its connection, so the browser opens a new one
 // (which the front door then passes to Misskey) instead of reusing this one.
 //
@@ -54,7 +55,8 @@ p{margin:0 0 4px;opacity:.75}
     setTimeout(function () {
       fetch('/api/meta?${PROBE_QUERY}', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', cache: 'no-store' })
         .then(function (r) {
-          if (r.status >= 200 && r.status < 400) return location.reload();
+          // An app action this page is answering (/dopame/actions.js waits for Misskey too) finishes first.
+          if (r.status >= 200 && r.status < 400) return window.__dopameActionsBusy > 0 ? poll() : location.reload();
           if (r.status !== 503) { show(phase); return poll(); }
           return r.json().then(function (j) { show((j && j.error && j.error.phase) || ''); }, function () { show(phase); })
             .then(poll);
@@ -63,6 +65,7 @@ p{margin:0 0 4px;opacity:.75}
   })();
 })();
 </script>
+<script type="module" src="/dopame/actions.js"></script>
 </body></html>
 `;
 

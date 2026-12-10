@@ -50,6 +50,8 @@ describe('starting server', () => {
 		expect(STARTING_HTML).toContain(`> ${NO_PROGRESS_MS})`);
 		expect(STARTING_HTML).toContain('taking longer than expected');
 		expect(STARTING_HTML).not.toContain('half a minute');
+		// The app actions' handlers (src/page/actions.ts) are loaded here too.
+		expect(STARTING_HTML).toContain('<script type="module" src="/dopame/actions.js"></script>');
 	});
 
 	test('the page reloads only on a 2xx/3xx answer, and a new phase hides the notice', async () => {
@@ -66,12 +68,14 @@ describe('starting server', () => {
 			status,
 			json: async () => ({ error: { phase } }),
 		}));
-		new Function('document', 'fetch', 'location', 'setTimeout', 'Date', script)(
+		const win: { __dopameActionsBusy?: number } = {};
+		new Function('document', 'fetch', 'location', 'setTimeout', 'Date', 'window', script)(
 			{ getElementById: (id: string) => els[id] },
 			() => (answers.shift() ?? (() => Promise.reject(new Error('down'))))(),
 			{ reload: () => reloads++ },
 			(fn: () => void) => timers.push(fn),
 			{ now: () => now },
+			win,
 		);
 		const tick = async () => {
 			timers.shift()!();
@@ -96,6 +100,12 @@ describe('starting server', () => {
 		await tick();
 		expect(els.phase.textContent).toBe('Misskey…');
 		expect(els.slow.style.display).toBe('none');
+		// Misskey answers while an app action is being answered on this page: no reload until it is done.
+		win.__dopameActionsBusy = 1;
+		answer(200);
+		await tick();
+		expect(reloads).toBe(0);
+		win.__dopameActionsBusy = 0;
 		// Misskey answers: reload.
 		answer(200);
 		await tick();

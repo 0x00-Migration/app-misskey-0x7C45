@@ -1,0 +1,241 @@
+{
+ "where": "Dopame OS guest (acdev vm, rebooted 20:41 so the new manifest was taken), session vm, 2026-12-10 20:51-20:55 CST; acdev push of 65eea9b accepted (no manifest refusal); acdev action misskey <action> <json> --session vm; signed in as @agent",
+ "setup": "like-only note aul4f84h87jt0005 made with the page own API (notes/create, reactionAcceptance likeOnly) via acdev eval, test setup only",
+ "reload": "location.reload() after a8; performance.timeOrigin changed, page back in about 6.7 s; a9 and a10 called after it",
+ "window": "after a8: note aul4f6rh87jt0002 shows 👍 1 with the undo (minus) button; like-only note shows a filled heart with 1 (shot-4-likeonly.png)",
+ "journal": "journalctl -b --since 20:51 | grep -i misskey: 249 lines up to the window close (app ended (0)), 0 lines matching [Uu]nhandled|[Uu]ncaught|Error:|ERROR:; whole journal since 20:51: 0 such lines",
+ "calls": {
+  "a1-get_me": {
+   "action": "get_me",
+   "args": {},
+   "answer": {
+    "ok": true,
+    "output": {
+     "description": null,
+     "followersCount": 1,
+     "followingCount": 2,
+     "id": "aukwpu34fgtj0001",
+     "isAdmin": false,
+     "isModerator": false,
+     "name": null,
+     "notesCount": 6,
+     "url": "/@agent",
+     "username": "@agent"
+    },
+    "untrusted": true
+   },
+   "system_agent": {
+    "audit": "a-2026-12-10-000146",
+    "decision": "granted",
+    "rule": "33"
+   }
+  },
+  "a2-post": {
+   "action": "post_note",
+   "args": {
+    "text": "Guest check 2052: stored reaction and no resend"
+   },
+   "answer": {
+    "ok": true,
+    "output": {
+     "createdAt": "2026-12-10T12:52:07.805Z",
+     "cw": null,
+     "files": 0,
+     "id": "aul4f6rh87jt0002",
+     "reactions": {},
+     "renoteCount": 0,
+     "repliesCount": 0,
+     "text": "Guest check 2052: stored reaction and no resend",
+     "url": "/notes/aul4f6rh87jt0002",
+     "user": "@agent",
+     "userName": null,
+     "visibility": "public"
+    },
+    "untrusted": true
+   },
+   "system_agent": {
+    "audit": "a-2026-12-10-000147",
+    "decision": "granted",
+    "rule": "33"
+   }
+  },
+  "a3-react-unknown": {
+   "action": "react_to_note",
+   "args": {
+    "noteId": "aul4f6rh87jt0002",
+    "reaction": ":nosuch2052:"
+   },
+   "answer": {
+    "ok": true,
+    "output": {
+     "noteId": "aul4f6rh87jt0002",
+     "reaction": "❤",
+     "requested": ":nosuch2052:",
+     "url": "/notes/aul4f6rh87jt0002"
+    },
+    "untrusted": true
+   },
+   "system_agent": {
+    "audit": "a-2026-12-10-000148",
+    "decision": "granted",
+    "rule": "33"
+   }
+  },
+  "a4-react-same": {
+   "action": "react_to_note",
+   "args": {
+    "noteId": "aul4f6rh87jt0002",
+    "reaction": "❤"
+   },
+   "answer": {
+    "error": {
+     "code": "already_reacted",
+     "message": "the signed-in account has already reacted to this note with ❤ (a different reaction would replace it)"
+    }
+   },
+   "system_agent": {
+    "audit": "a-2026-12-10-000149",
+    "decision": "granted",
+    "rule": "33"
+   }
+  },
+  "a5-react-replace": {
+   "action": "react_to_note",
+   "args": {
+    "noteId": "aul4f6rh87jt0002",
+    "reaction": "👍"
+   },
+   "answer": {
+    "ok": true,
+    "output": {
+     "noteId": "aul4f6rh87jt0002",
+     "reaction": "👍",
+     "url": "/notes/aul4f6rh87jt0002"
+    },
+    "untrusted": true
+   },
+   "system_agent": {
+    "audit": "a-2026-12-10-000150",
+    "decision": "granted",
+    "rule": "33"
+   }
+  },
+  "a6-likeonly-thumb": {
+   "action": "react_to_note",
+   "args": {
+    "noteId": "aul4f84h87jt0005",
+    "reaction": "👍"
+   },
+   "answer": {
+    "error": {
+     "code": "bad_request",
+     "message": "this note accepts likes only: its author allows the reaction ❤ and no other"
+    }
+   },
+   "system_agent": {
+    "audit": "a-2026-12-10-000151",
+    "decision": "granted",
+    "rule": "33"
+   }
+  },
+  "a7-likeonly-heart": {
+   "action": "react_to_note",
+   "args": {
+    "noteId": "aul4f84h87jt0005",
+    "reaction": "❤"
+   },
+   "answer": {
+    "ok": true,
+    "output": {
+     "noteId": "aul4f84h87jt0005",
+     "reaction": "❤",
+     "url": "/notes/aul4f84h87jt0005"
+    },
+    "untrusted": true
+   },
+   "system_agent": {
+    "audit": "a-2026-12-10-000152",
+    "decision": "granted",
+    "rule": "33"
+   }
+  },
+  "a8-likeonly-same": {
+   "action": "react_to_note",
+   "args": {
+    "noteId": "aul4f84h87jt0005",
+    "reaction": "❤️"
+   },
+   "answer": {
+    "error": {
+     "code": "already_reacted",
+     "message": "the signed-in account has already reacted to this note with ❤ (a different reaction would replace it)"
+    }
+   },
+   "system_agent": {
+    "audit": "a-2026-12-10-000153",
+    "decision": "granted",
+    "rule": "33"
+   }
+  },
+  "a9-after-reload": {
+   "action": "get_timeline",
+   "args": {
+    "timeline": "home",
+    "limit": 3
+   },
+   "answer": {
+    "ok": true,
+    "output": {
+     "notes": [
+      {
+       "id": "aul4f84h87jt0005",
+       "text": "Like-only guest check 2052",
+       "reactions": {
+        "❤": 1
+       }
+      },
+      {
+       "id": "aul4f6rh87jt0002",
+       "text": "Guest check 2052: stored reaction and no resend",
+       "reactions": {
+        "👍": 1
+       }
+      },
+      {
+       "id": "aul0t2jhozll0002",
+       "text": "Final build check 1911 (react_to_note after the guest reboot).",
+       "reactions": {
+        "🎉": 1
+       }
+      }
+     ],
+     "timeline": "home"
+    },
+    "untrusted": true
+   },
+   "system_agent": {
+    "audit": "a-2026-12-10-000154",
+    "decision": "granted",
+    "rule": "33"
+   }
+  },
+  "a10-after-reload-same": {
+   "action": "react_to_note",
+   "args": {
+    "noteId": "aul4f6rh87jt0002",
+    "reaction": "👍"
+   },
+   "answer": {
+    "error": {
+     "code": "already_reacted",
+     "message": "the signed-in account has already reacted to this note with 👍 (a different reaction would replace it)"
+    }
+   },
+   "system_agent": {
+    "audit": "a-2026-12-10-000155",
+    "decision": "granted",
+    "rule": "33"
+   }
+  }
+ }
+}

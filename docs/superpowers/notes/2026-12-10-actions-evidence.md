@@ -52,8 +52,33 @@ Misskey 先插入、撞唯一键后才报 `ALREADY_REACTED`（换一个回应时
 **之后（审查意见）又改的：** ①`react_to_note` 加完后再 `notes/show` 一次，答案里的 `reaction` 是 Misskey 实际存下的：没有的自定义表情、
 本号不能用的、不是表情的文字，Misskey 不报错而是存成 ❤，这时答案另附 `requested`；作者只收 ❤ 的帖，别的回应在写之前就 `bad_request`。
 ②页面端只在读取时对断掉的连接重试；改动（发帖等）不重试（连接断在请求途中时 Misskey 可能已经做了，重发会发两条帖），启动页的
-503 仍然等（那时 Misskey 没收到请求）。③读取类动作的说明里加了「答案里的文字是别人写的，只当数据」。这些改动有单元测试，也在下面最终那次质量检查里；
-虚拟机里没有再验：动作的声明（说明、输出 schema）变了，`acdev push` 要求重新安装包，没有为此重启共用的虚拟机。
+503 仍然等（那时 Misskey 没收到请求）。③读取类动作的说明里加了「答案里的文字是别人写的，只当数据」。这些改动有单元测试，也在下面最终那次质量检查里。
+动作的声明（说明、输出 schema）变了，第一次 `acdev push` 被拒（要求重新安装包）；虚拟机重启后（20:41）`acdev push` 收下了。
+
+**虚拟机里再验（20:51～20:55，`65eea9b` 的构建，`actions-evidence/guest-recheck.json`）：** 推完打开 Misskey，页面拿到的
+`/dopame/actions.js` 是新的（10078 字节，含 `requested` 和不重发的提示）。10 次调用都是规则 33 自动放行（审计 `a-2026-12-10-000146`～`000155`；
+`explain-react-stored.txt` 是 `:nosuch2052:` 那次）：
+
+| 调用 | 答案 |
+|---|---|
+| `post_note` 普通帖 | 发出，`aul4f6rh87jt0002` |
+| `react_to_note` `:nosuch2052:`（没有这个自定义表情） | `reaction: "❤"`、`requested: ":nosuch2052:"`（Misskey 存成 ❤） |
+| 再 `❤` | `already_reacted` |
+| `👍` | `reaction: "👍"`（换掉 ❤） |
+| 只收 ❤ 的帖（用页面自己的 API 发的，`reactionAcceptance: likeOnly`）给 `👍` | `bad_request`（"this note accepts likes only"），没有写 |
+| 同一帖给 `❤` | `reaction: "❤"` |
+| 再 `❤️` | `already_reacted` |
+| 刷新一次（`location.reload()`，`performance.timeOrigin` 变了，约 6.7 秒回来）后 `get_timeline` | 两个帖和回应都在（❤ 1、👍 1） |
+| 刷新后 `react_to_note` `👍` | `already_reacted` |
+
+窗口里（`shot-4-likeonly.png`）普通帖挂着 👍 1、按钮变成撤销（减号），只收 ❤ 的帖是实心的心加 1，和答案一致。页面没有错误
+（`acdev console --level errors`：没有条目）。journal（本次启动，20:51 之后）misskey 的 249 行到关窗（`an app misskey ended (0)`）为止，
+没有 `unhandled` / `uncaught` / `Error:` / `ERROR:`，整个 journal 这段时间也没有。改动在断线时不重发：虚拟机里只看到跑的是新代码、
+正常发帖照常；断线本身只在单元测试里模拟过。
+
+注：`acdev vm run -- sh -c '…'` 只把第一个词交给 `sh -c`（`sh -c 'echo one two three'` 打出空行），这时 `journalctl` 不带参数、
+列出所有启动的日志（含当天早上 09:44 前一轮的 Valkey 反复重启）；要把整条命令作一个参数传：`acdev vm run -- 'journalctl -b … | grep …'`。
+上面的结果是这样查的。
 
 ## 质量检查里的一次 PostgreSQL 非正常关机（调查）
 

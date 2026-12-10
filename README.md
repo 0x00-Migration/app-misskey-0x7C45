@@ -235,8 +235,10 @@ Valkey 进程留下；再跑 `quality/stability.e2e.ts`：发带图帖子、表�
 （2026-12-10）：9 个动作逐个调，看系统代理的决定和窗口里的效果：发的帖（含 CW、仅关注者）不刷新就出现、回应挂在帖上且换一个会替换、
 关注数（`get_me`）随关注 / 取关变化、`unfollow_user` 的确认页拒绝和允许各一次、没人登录 `not_signed_in`、坏参数 `bad_request`、
 「Can search notes」没开时 `unavailable`、关掉窗口后调动作把应用拉起来（约 13 秒后答出）；之后 journal 里 misskey 的行没有
-`unhandled` / `uncaught` / `Error:` / PostgreSQL `ERROR:`。之后又改的两处（`react_to_note` 答 Misskey 实际存下的回应、改动在断线时不重发）
-只有单元测试和质量检查，虚拟机里没再验。记录、截图和 `acdev explain` 输出：
+`unhandled` / `uncaught` / `Error:` / PostgreSQL `ERROR:`。之后又改的两处在虚拟机重启、装上新声明后（20:51～20:55）又验了一遍：
+`react_to_note` 给不存在的自定义表情答 `reaction: "❤"` 并附 `requested`，只收 ❤ 的帖给 👍 答 `bad_request`、给 ❤ 存下 ❤，窗口里
+两个帖的回应和答案一致，刷新一次后数据都在、动作照常，journal 干净。改动在断线时不重发：虚拟机里跑的是新代码、正常发帖照常，
+断线本身只在单元测试里模拟过。记录、截图和 `acdev explain` 输出：
 `docs/superpowers/notes/2026-12-10-actions-evidence.md` 及 `actions-evidence/`。
 
 ## AI 工具

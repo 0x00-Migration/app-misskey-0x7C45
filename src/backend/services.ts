@@ -285,10 +285,11 @@ function startChild(name: string, file: string, args: string[], log: (line: stri
 // Stops the children: each gets its own stop signal, SIGKILL after timeoutMs. Then every process `leftovers` still
 // finds gets SIGKILL too: a postmaster's own children (checkpointer, walwriter, backends) run in sessions of their own,
 // so killing the postmaster leaves them writing the cluster for a moment. They must be gone before the owner lock is
-// released: the next owner may run in another sandbox and could not see them. Returns within timeoutMs + 500 ms.
+// released: the next owner may run in another sandbox and could not see them. Returns within timeoutMs + 500 ms, with
+// the pids still alive then (normally none).
 async function stopChildren(
 	children: { child: Child; sig: NodeJS.Signals }[], timeoutMs: number, leftovers: () => number[],
-) {
+): Promise<number[]> {
 	const running = children.filter(({ child }) => child.running);
 	for (const { child, sig } of running) child.process.kill(sig);
 	const all = Promise.all(running.map(({ child }) => child.exited));
@@ -299,7 +300,20 @@ async function stopChildren(
 	const left = leftovers();
 	for (const pid of left) signal(pid, 'SIGKILL');
 	await within(all, Math.max(0, end - Date.now()));
-	await waitGone(left, Math.max(0, end - Date.now()));
+	return await waitGone(left, Math.max(0, end - Date.now()));
+}
+
+// Waits, SIGKILLing again, until `pids` are gone: the lock must not be released while one of them may still write the
+// data directory. Only a process exit (the shutdown's hard limit, the runtime's SIGKILL) ends the wait otherwise; the
+// kernel then drops the lock with the process.
+async function untilGone(pids: number[], log: (line: string) => void) {
+	if (!pids.length) return;
+	log(`[services] processes ${pids.join(',')} still running after SIGKILL; keeping the lock until they are gone`);
+	let left = pids;
+	while (left.length) {
+		for (const pid of left) signal(pid, 'SIGKILL');
+		left = await waitGone(left, 100);
+	}
 }
 
 // Processes of `exe` whose working directory is `dir`.
@@ -349,7 +363,7 @@ function answers(path: string, timeoutMs = 1000): Promise<boolean> {
 }
 
 // Ends what a dead owner left running on this data directory, and removes a stale postmaster.pid.
-async function endOrphans(pgDir: string, valkeyDir: string, sockDir: string, log: (line: string) => void) {
+async function endOrphans(pgDir: string, valkeyDir: string, sockDir: string, log: (line: string) => void, abort?: AbortSignal) {
 	const postgres = processesIn(pgDir, 'postgres');
 	const valkey = processesIn(valkeyDir, 'valkey-server');
 	if (postgres.length || valkey.length) {
@@ -379,6 +393,7 @@ async function endOrphans(pgDir: string, valkeyDir: string, sockDir: string, log
 		const busy: string[] = [];
 		for (const name of [PG_SOCKET, REDIS_SOCKET]) if (await answers(join(sockDir, name))) busy.push(join(sockDir, name));
 		if (!busy.length) break;
+		checkAborted(abort);
 		if (Date.now() >= until) {
 			throw new Error(`[services] services of ${dirname(pgDir)} still answer on ${busy.join(', ')} but run out of this backend's reach`);
 		}
@@ -475,7 +490,9 @@ async function loadFlock(): Promise<Flock | null> {
 	flockFn = (fd, operation) => {
 		if (libc.symbols.flock(fd, operation) === 0) return 0;
 		const where = libc.symbols.__errno_location();
-		return where ? read.i32(where, 0) : -1;
+		// flock failed: errno 0 (unreadable) must not count as "taken".
+		const errno = where ? read.i32(where, 0) : -1;
+		return errno || -1;
 	};
 	return flockFn;
 }
@@ -686,7 +703,7 @@ async function own(
 		if (process.getuid?.() === 0) throw new Error('PostgreSQL does not run as root');
 		mkdirSync(valkeyDir, { recursive: true, mode: 0o700 });
 		checkAborted(opts.signal);
-		await endOrphans(pgDir, valkeyDir, sockDir, log);
+		await endOrphans(pgDir, valkeyDir, sockDir, log, opts.signal);
 		await initCluster(opts.pgBin, pgDir, user, log);
 		chmodSync(pgDir, 0o700);
 		checkAborted(opts.signal);
@@ -703,7 +720,7 @@ async function own(
 			} catch (error) {
 				if (postgres.running || attempt >= 3 || Date.now() >= deadline || opts.signal?.aborted) throw error;
 				log(`[services] ${(error as Error).message}; trying again`);
-				await endOrphans(pgDir, valkeyDir, sockDir, log);
+				await endOrphans(pgDir, valkeyDir, sockDir, log, opts.signal);
 				await sleep(500);
 			}
 		}
@@ -762,7 +779,7 @@ async function own(
 				stopping = true;
 				announce({ state: 'stopping' });
 				for (const socket of clients) socket.destroy();
-				await stopChildren([{ child: vk, sig: 'SIGTERM' }, { child: pg, sig: 'SIGINT' }], opts.stopTimeoutMs ?? 1000, leftovers);
+				await untilGone(await stopChildren([{ child: vk, sig: 'SIGTERM' }, { child: pg, sig: 'SIGINT' }], opts.stopTimeoutMs ?? 1000, leftovers), log);
 				release();
 				log('[services] stopped');
 			})(),
@@ -771,7 +788,7 @@ async function own(
 		stopping = true;
 		announce({ state: 'failed', error: (error as Error).message });
 		const started = [valkey && { child: valkey, sig: 'SIGTERM' as const }, postgres && { child: postgres, sig: 'SIGINT' as const }];
-		await stopChildren(started.filter(x => !!x), opts.stopTimeoutMs ?? 1000, leftovers);
+		await untilGone(await stopChildren(started.filter(x => !!x), opts.stopTimeoutMs ?? 1000, leftovers), log);
 		release();
 		throw error;
 	}

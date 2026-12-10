@@ -12,8 +12,8 @@ tests) could not tell such fields apart. MkInput takes an optional
 accessibleName, used as aria-label when there is no label slot, and the
 dialog passes its title (or the placeholder). The look does not change.
 
-Regression check: Control Panel > Users > Add a user: the field is a
-textbox named "Username" (acdev inspect --find Username).
+Regression check: Drive > menu > "Create folder": the dialog's field
+is a textbox named after the dialog's title (acdev inspect).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

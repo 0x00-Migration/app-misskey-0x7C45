@@ -229,6 +229,11 @@ export function sameReaction(a: string, b: string): boolean {
 	return norm(a.trim()) === norm(b.trim());
 }
 
+// A reaction as an agent writes it: a local custom emoji without Misskey's "@." host part.
+export function shownReaction(r: string): string {
+	return r.replace(/^:([^:@\s]+)@\.:$/, ':$1:');
+}
+
 async function resolveUser(api: Api, ref: UserRef): Promise<Obj> {
 	if (ref.userId) return asObj(await api('users/show', { userId: ref.userId }));
 	return asObj(await api('users/show', { username: ref.username, host: ref.host ?? null }));
@@ -302,14 +307,26 @@ export async function run(name: ActionName, a: Record<string, unknown>, api: Api
 			// As Misskey's own client does: look at the account's reaction first; the same one again is refused, another
 			// one is taken off before the new one is added. (notes/reactions/create on a note the account has reacted to
 			// would also work, but only after a failed insert: a PostgreSQL ERROR line in the log every time.)
-			const note = asObj(await api('notes/show', { noteId: a.noteId }));
-			const mine = typeof note.myReaction === 'string' ? note.myReaction : null;
-			if (mine !== null && sameReaction(mine, a.reaction as string)) {
-				throw new ActionError('already_reacted', `the signed-in account has already reacted to this note with ${mine} (a different reaction would replace it)`);
+			const noteId = a.noteId as string;
+			const asked = a.reaction as string;
+			const note = asObj(await api('notes/show', { noteId }));
+			// A note whose author allows likes only takes ❤ (Misskey would store ❤ whatever was asked).
+			if (note.reactionAcceptance === 'likeOnly' && !sameReaction(asked, '\u2764')) {
+				throw new ActionError('bad_request', 'this note accepts likes only: its author allows the reaction ❤ and no other');
 			}
-			if (mine !== null) await api('notes/reactions/delete', { noteId: a.noteId });
-			await api('notes/reactions/create', { noteId: a.noteId, reaction: a.reaction });
-			return { noteId: a.noteId, reaction: a.reaction, url: `/notes/${String(a.noteId)}` };
+			const mine = typeof note.myReaction === 'string' ? note.myReaction : null;
+			if (mine !== null && sameReaction(mine, asked)) {
+				throw new ActionError('already_reacted', `the signed-in account has already reacted to this note with ${shownReaction(mine)} (a different reaction would replace it)`);
+			}
+			if (mine !== null) await api('notes/reactions/delete', { noteId });
+			await api('notes/reactions/create', { noteId, reaction: asked });
+			// What Misskey stored: it puts ❤ in place of a custom emoji it does not have or the account may not use, and of
+			// text that is no emoji. The answer says so instead of echoing what was asked.
+			const after = asObj(await api('notes/show', { noteId }));
+			const stored = typeof after.myReaction === 'string' ? shownReaction(after.myReaction) : asked;
+			const out: Obj = { noteId, reaction: stored, url: `/notes/${noteId}` };
+			if (!sameReaction(stored, asked)) out.requested = asked;
+			return out;
 		}
 	}
 }

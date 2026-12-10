@@ -76,7 +76,7 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 - **薄后端入口 `src/server.ts`**：立刻开前门和「Misskey 正在启动」页（`src/backend/starting.ts`，见下）→ 启动随包的
   PostgreSQL 和 Valkey（`src/backend/services.ts`）→ 在数据目录写 `misskey.yml`（`src/backend/config.ts`）→ 设置环境变量
   `MISSKEY_CONFIG_YML`、`MK_DISABLE_CLUSTERING=1`（单进程：HTTP、流式推送、任务队列都在同一进程）、`MISSKEY_FILES_DIR`、
-  `TMPDIR`、`NODE_ENV=production` → 在进程内跑数据库迁移（`src/backend/migrate.ts`，用 PostgreSQL advisory lock 防止两个后端同时迁移）
+  `TMPDIR`、`NODE_ENV=production` → 在进程内跑数据库迁移（`src/backend/migrate.ts`，用 PostgreSQL advisory lock 防止两个后端同时迁移；跑了迁移就接着做一次 `CHECKPOINT`，见「已知问题」）
   → 按运行时算出的路径动态 `import` 原项目 rolldown 构建出的 `packages/backend/built/entry.js`。原项目的代码不经过 acdev 打包，
   构建产物和裁剪后的生产依赖通过 `backend.files` 原样带进包。
 - **生成的配置**：`url: http://acde.local/`（应用页面的来源）、数据库走套接字目录（trust 认证，无密码）、`redis.path` 指向 Valkey 套接字、
@@ -176,8 +176,8 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 bun install --frozen-lockfile   # 第一次会构建原项目，见「安装与使用」
 bun test                        # 适配层和构建的单元测试（会真的启动随包的 PostgreSQL / Valkey，用临时目录）
 scripts/patches.sh check        # 补丁都已打上 / 能按顺序打上
-acdev test e2e/ --workers 1     # 核心功能 + 动作的端到端测试，一次一个文件（省内存），约 6～7 分钟
-scripts/quality-check.sh        # 稳定性检查，约 15～20 分钟（见下）
+acdev test e2e/ --workers 1     # 核心功能 + 动作的端到端测试，一次一个文件（省内存），约 5～5.5 分钟
+scripts/quality-check.sh        # 稳定性检查，约 13～20 分钟（见下）
 ```
 
 每个端到端测试自己启动应用（带一个空桌面，存储放在测试的临时目录），所以能开第二个窗口，也能整个关掉再打开；原因写在
@@ -187,8 +187,9 @@ scripts/quality-check.sh        # 稳定性检查，约 15～20 分钟（见下�
 后端日志里找 `unhandled` / `uncaught` / `Error:` / PostgreSQL 的 `ERROR:`、在页面日志里找未捕获的错误，有就失败，并确认没有 PostgreSQL /
 Valkey 进程留下；再跑 `quality/stability.e2e.ts`：发带图帖子、表情回应、关注、改显示名 → 完全退出 → 再打开，五样都在，PostgreSQL 报告上次是正常关机；
 关掉最后一个窗口后端正常退出，再打开照常；运行中 SIGKILL 后端，下次启动收拾掉留下的服务，数据完好。设了 `MISSKEY_INSTALLED_XDG`
-（`acdev install` 装进去的目录）时再跑 `quality/installed.e2e.ts`，测装好的包。最近一次结果（全部通过）和截图在
-`docs/superpowers/notes/quality-evidence.md`。
+（`acdev install` 装进去的目录）时再跑 `quality/installed.e2e.ts`，测装好的包。之前的完整结果（含装好的包）和截图在
+`docs/superpowers/notes/quality-evidence.md`；加了动作之后最近一次（全部通过，没设 `MISSKEY_INSTALLED_XDG`）在
+`docs/superpowers/notes/2026-12-10-actions-evidence.md`。
 
 ## 新功能
 
@@ -209,7 +210,9 @@ Valkey 进程留下；再跑 `quality/stability.e2e.ts`：发带图帖子、表�
 **应用页面里登录的账号**的令牌（Misskey 自己存在页面本地存储里的那份，几个窗口共用），没有新开认证路径，能做的不超过这个账号在窗口里
 能做的：没人登录一律 `not_signed_in`；参数不对 `bad_request`（运行时不按 schema 拦，页面自己校验）；Misskey 的错误整理成稳定的错误码
 （`not_found` / `unavailable` / `already_reacted` / `rate_limited` / `misskey_refused` / `misskey_failed` …）并附 Misskey 原话。
-读取类标 `readOnly: true`，`unfollow_user` 标 `destructive: true`，其余（发帖、关注、回应）两样都是 `false`。
+读取类标 `readOnly: true`，`unfollow_user` 标 `destructive: true`，其余（发帖、关注、回应）两样都是 `false`。读取类答案里的帖子文字、名字、简介是别人写的，
+动作说明里提醒代理只当数据、不当指令。连接在请求途中断掉时（后端正在重启），读取会重试，改动（发帖、关注、回应）不重试，免得重复发帖；
+启动页答的 503 才重试改动（那时 Misskey 还没收到请求）。
 
 | 动作 | 参数（简写） | 作用 |
 |---|---|---|
@@ -221,7 +224,7 @@ Valkey 进程留下；再跑 `quality/stability.e2e.ts`：发带图帖子、表�
 | `search_users` | `query*`、`limit` | 按用户名 / 显示名找人，给 `follow_user` 取名字或 id |
 | `follow_user` | `username` 或 `userId`（二选一） | 关注；锁定账号变关注请求（`requested: true`，只在单元测试里验过）；已关注 `changed: false` |
 | `unfollow_user` | `username` 或 `userId` | 取关；没关注 `changed: false` |
-| `react_to_note` | `noteId*`、`reaction*`（一个 emoji 或 `:自定义:`） | 给帖加回应；一帖一号一个：先看本号已有的回应，相同的报 `already_reacted`，不同的先撤掉再加（和 Misskey 客户端一样） |
+| `react_to_note` | `noteId*`、`reaction*`（一个 emoji 或 `:自定义:`） | 给帖加回应；一帖一号一个：先看本号已有的回应，相同的报 `already_reacted`，不同的先撤掉再加（和 Misskey 客户端一样）。答案里的 `reaction` 是 Misskey 实际存下的：没有的自定义表情、本号不能用的、不是表情的文字，Misskey 存成 ❤，这时另附 `requested`（原来要的）；作者只收 ❤ 的帖，给别的回应是 `bad_request` |
 
 **大总管怎么批（Dopame OS 虚拟机里 `acdev explain` 看的）：** 每次调用都有审计记录。不是 `destructive` 的动作按规则 33
 「应用声明的操作，留档不问人」自动放行。标了 `readOnly` 的读取类也一样走这条：acdev 的配置 schema 写明 `readOnly` 只对系统包里的应用算数，
@@ -304,6 +307,10 @@ services.lock  服务拥有者的锁文件（空文件）
 - **菜单的子菜单预测：** 见补丁 `0010`，往子菜单斜着移动鼠标时可能先悬停到途中的选项。
 - **多个窗口共用页面存储：** 第二个窗口可以登录另一个账号（测试就这样用），但下次启动时恢复的是最后写入存储的那个账号。
   应用动作（见「总管」）用的也是存储里最后写入的那个账号，不一定是某个窗口正显示的账号。
+- **关机时 PostgreSQL 只有 1.5 秒：** 运行时 3 秒后就 SIGKILL，所以关机给 PostgreSQL 的快速关机 1.5 秒，超时就 SIGKILL。
+  2026-12-10 一次质量检查里（主机负载约 9），刚建好、跑完全部迁移的库在第一次退出时没在 1.5 秒内写完关机检查点，下次启动 PostgreSQL 从 WAL
+  恢复：数据都在（帖子、图片、回应、关注、显示名，事后查库确认），只是不算「正常关机」。现在跑了迁移就先做一次 `CHECKPOINT`，关机时要写的
+  就少了；负载很高时仍可能超时，后果同上（从 WAL 恢复，已提交的不丢）。调查记录在 `docs/superpowers/notes/2026-12-10-actions-evidence.md`。
 - **后端被 SIGKILL 后服务还在跑：** PostgreSQL / Valkey 在自己的进程组里，后端被强杀（例如关机超过 3 秒）时它们留下来，直到下次打开应用时
   才被停掉（数据完好，`quality/stability.e2e.ts` 测过；那是在开发机上，后端和服务在同一个进程命名空间里）。在 Dopame OS 上，别的窗口的后端看不到
   这些进程，只看到套接字还在应答，于是不启动第二份，等最多 10 秒后这次启动报错，由运行时重启再试。在 Dopame OS 上后端被强杀后由谁停掉这些

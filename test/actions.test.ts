@@ -121,7 +121,11 @@ function fakeApi(answers: Record<string, unknown>) {
 	const calls: [string, Record<string, unknown>][] = [];
 	const api = async (endpoint: string, body: Record<string, unknown>) => {
 		calls.push([endpoint, body]);
-		const a = answers[endpoint];
+		// A list answers its calls in turn (the last one again after that).
+		const listed = answers[endpoint];
+		const a = Array.isArray(listed) && listed.length && (listed as unknown[]).every(x => x && typeof x === 'object' && 'answer' in (x as object))
+			? (listed as { answer: unknown }[])[Math.min(calls.filter(c => c[0] === endpoint).length - 1, listed.length - 1)].answer
+			: listed;
 		if (a instanceof Error) throw a;
 		return a;
 	};
@@ -166,24 +170,40 @@ describe('running', () => {
 	});
 
 	test('react_to_note and search', async () => {
-		const { api, calls } = fakeApi({ 'notes/show': { ...NOTE, myReaction: null }, 'notes/reactions/create': null, 'users/search': [{ id: 'u2', username: 'carol', host: null, name: 'Carol' }] });
+		const { api, calls } = fakeApi({
+			'notes/show': [{ answer: { ...NOTE, myReaction: null } }, { answer: { ...NOTE, myReaction: '👍' } }],
+			'notes/reactions/create': null, 'users/search': [{ id: 'u2', username: 'carol', host: null, name: 'Carol' }],
+		});
 		expect(await run('react_to_note', validate('react_to_note', { noteId: 'n1n1n1n1n1', reaction: '👍' }), api))
 			.toEqual({ noteId: 'n1n1n1n1n1', reaction: '👍', url: '/notes/n1n1n1n1n1' });
-		expect(calls).toEqual([['notes/show', { noteId: 'n1n1n1n1n1' }], ['notes/reactions/create', { noteId: 'n1n1n1n1n1', reaction: '👍' }]]);
+		expect(calls).toEqual([['notes/show', { noteId: 'n1n1n1n1n1' }], ['notes/reactions/create', { noteId: 'n1n1n1n1n1', reaction: '👍' }],
+			['notes/show', { noteId: 'n1n1n1n1n1' }]]);
 		expect(await run('search_users', validate('search_users', { query: 'car' }), api))
 			.toEqual({ query: 'car', users: [{ id: 'u2', username: '@carol', name: 'Carol', url: '/@carol' }] });
-		expect(calls[2]).toEqual(['users/search', { query: 'car', limit: 10, origin: 'combined' }]);
+		expect(calls[3]).toEqual(['users/search', { query: 'car', limit: 10, origin: 'combined' }]);
 	});
 
 	test('react_to_note never makes Misskey insert a reaction the account already has', async () => {
-		const react = (reaction: string, mine: string | null) => {
-			const fake = fakeApi({ 'notes/show': { ...NOTE, myReaction: mine }, 'notes/reactions/delete': null, 'notes/reactions/create': null });
+		const react = (reaction: string, mine: string | null, stored: string | null = reaction) => {
+			const fake = fakeApi({
+				'notes/show': [{ answer: { ...NOTE, myReaction: mine } }, { answer: { ...NOTE, myReaction: stored } }],
+				'notes/reactions/delete': null, 'notes/reactions/create': null,
+			});
 			return { fake, done: run('react_to_note', validate('react_to_note', { noteId: 'n1n1n1n1n1', reaction }), fake.api) };
 		};
 		// Another reaction: the old one is taken off first, as Misskey's client does.
 		const other = react('🎉', '👍');
 		expect(await other.done).toEqual({ noteId: 'n1n1n1n1n1', reaction: '🎉', url: '/notes/n1n1n1n1n1' });
-		expect(other.fake.calls.map(c => c[0])).toEqual(['notes/show', 'notes/reactions/delete', 'notes/reactions/create']);
+		expect(other.fake.calls.map(c => c[0])).toEqual(['notes/show', 'notes/reactions/delete', 'notes/reactions/create', 'notes/show']);
+		// Misskey stored ❤ instead (a custom emoji it does not have, text that is no emoji): the answer says so.
+		const substituted = react(':nosuch:', null, '\u2764');
+		expect(await substituted.done).toEqual({ noteId: 'n1n1n1n1n1', reaction: '\u2764', requested: ':nosuch:', url: '/notes/n1n1n1n1n1' });
+		// A local custom emoji is answered as it was asked (Misskey stores :name@.:).
+		expect(await react(':blobcat:', null, ':blobcat@.:').done).toEqual({ noteId: 'n1n1n1n1n1', reaction: ':blobcat:', url: '/notes/n1n1n1n1n1' });
+		// A like-only note takes ❤ alone: anything else is refused before a write.
+		const likeOnly = fakeApi({ 'notes/show': { ...NOTE, myReaction: null, reactionAcceptance: 'likeOnly' } });
+		await expect(run('react_to_note', validate('react_to_note', { noteId: 'n1n1n1n1n1', reaction: '👍' }), likeOnly.api)).rejects.toMatchObject({ code: 'bad_request' });
+		expect(likeOnly.calls.map(c => c[0])).toEqual(['notes/show']);
 		// The same one (as Misskey stores it: ❤️ = ❤, :blobcat: = :blobcat@.:): refused, nothing written.
 		for (const [reaction, mine] of [['👍', '👍'], ['❤️', '❤'], [':blobcat:', ':blobcat@.:']]) {
 			const same = react(reaction, mine);

@@ -10,6 +10,9 @@
 import { ACTION_NAMES, ActionError, MisskeyApiError, mapApiError, run, validate, type ActionName, type Args } from './actions-core';
 
 const STARTING_WAIT_MS = 120_000;
+// The API calls of actions-core.ts that change nothing: sent again after a broken connection (the writes are not).
+const READS = new Set(['i', 'notes/show', 'notes/timeline', 'notes/local-timeline', 'notes/hybrid-timeline', 'notes/global-timeline',
+	'notes/search', 'users/search', 'users/show', 'i/notifications']);
 
 declare global {
 	interface Window { __dopameActionsBusy?: number }
@@ -48,9 +51,11 @@ function caller(i: string, signal: AbortSignal) {
 				});
 			} catch (error) {
 				if (signal.aborted) throw new ActionError('cancelled', 'the action was cancelled');
-				// The backend is being restarted: try again for a while.
-				if (Date.now() < end) { await sleep(1000, signal); continue; }
-				throw new ActionError('misskey_unreachable', `Misskey's server did not answer: ${String(error)}`);
+				// The backend is being restarted. A read is tried again for a while; a change is not (the request may have
+				// reached Misskey before the connection broke: sending it again could post a note twice). The 503 of the
+				// starting page below is always tried again: Misskey never saw that request.
+				if (READS.has(endpoint) && Date.now() < end) { await sleep(1000, signal); continue; }
+				throw new ActionError('misskey_unreachable', `Misskey's server did not answer${READS.has(endpoint) ? '' : ' (the change may or may not have been made; check before trying again)'}: ${String(error)}`);
 			}
 			const text = await response.text();
 			let json: { error?: { code?: string; message?: string } } | null = null;

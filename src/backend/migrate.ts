@@ -47,7 +47,13 @@ export async function runMigrations(backendDir: string, log: (line: string) => v
 		try {
 			await lock.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK]);
 			const done = await ds.runMigrations({ transaction: 'all' });
-			if (done.length) log(`[misskey] ran ${done.length} database migrations`);
+			if (done.length) {
+				log(`[misskey] ran ${done.length} database migrations`);
+				// Write what the migrations changed (on the first start: the whole schema) to the tables now, while the start
+				// may take its time. Otherwise PostgreSQL's shutdown checkpoint has it all to write within the 1.5 s the shutdown
+				// gives it before SIGKILL; on a loaded machine that was not enough, and the next start recovered from the WAL.
+				await lock.query('CHECKPOINT');
+			}
 			return done.map(m => m.name);
 		} finally {
 			await lock.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK]).catch(() => {});

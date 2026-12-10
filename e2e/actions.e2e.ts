@@ -90,14 +90,17 @@ test('the actions work on the signed-in account and show in the window', async (
     expect((await act('unfollow_user', { username: other.username })).output).toMatchObject({ changed: false });
     expect((await act('follow_user', { username: 'nobody_here_at_all' })).error?.code).toBe('not_found');
 
-    // get_notifications: the other account reacts to the agent's note; it is listed, and stays unread.
+    // get_notifications: the other account reacts to the agent's note; it is listed with who, what and which note.
+    // (The action does not mark notifications read; the open window does that itself when they arrive, so "still
+    // unread" cannot be told apart here and is not checked.)
     await api(app, 'notes/reactions/create', { noteId, reaction: '❤' }, other.token);
+    let listed: any;
     await expect.poll(async () => {
-      const list = await act('get_notifications', { limit: 10 });
-      return list.output?.notifications?.some((n: { type: string; user?: string; note?: { id: string } }) =>
+      listed = (await act('get_notifications', { limit: 10 })).output?.notifications?.find((n: { type: string; user?: string; note?: { id: string } }) =>
         n.type === 'reaction' && n.user === `@${other.username}` && n.note?.id === noteId);
+      return !!listed;
     }, { timeout: 15_000 }).toBe(true);
-    expect((await api<{ hasUnreadNotification: boolean }>(app, 'i', {}, admin.token)).hasUnreadNotification).toBe(true);
+    expect(listed).toMatchObject({ type: 'reaction', user: `@${other.username}`, note: { id: noteId, url: `/notes/${noteId}` } });
 
     // No window open: the action starts the app, and its page answers once Misskey is up.
     await app.close();

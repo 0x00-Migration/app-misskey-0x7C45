@@ -268,7 +268,7 @@
     },
     {
       "name": "get_notifications",
-      "description": "Lists the signed-in account's latest notifications (new followers, follow requests, mentions, replies, renotes, reactions, ...), newest first. They stay unread in the window.",
+      "description": "Lists the signed-in account's latest notifications (new followers, follow requests, mentions, replies, renotes, reactions, ...), newest first. Reading them this way does not mark them read (an open Misskey window does that itself when they arrive).",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -182,10 +182,31 @@ page, administrator, note with an image (loaded), quit, reopen: signed in, note 
   session runs makes `acdev dev` rebuild the backend under it (one run saw `ENOENT … built/lib-*.js`): the checks are
   run hands-off.
 
+## Dopame OS guest
+
+`acdev vm` (image dopameos-20261209, KVM), acdev 1.2.3-ces.7, the package pushed with `acdev push --session vm`, the
+user `tester` logged in, driven with `acdev inspect/act/screen/eval --session vm`, the guest journal read with
+`acdev vm run -- journalctl -b`. The app's data directory was moved aside first, so the first open was a real first
+start. Findings and fixes: runtime-compat notes §9.
+
+| Check | Result |
+|---|---|
+| First open (initdb, 351 migrations) | the held page load got the starting page after 8 s (first frame 9.4 s), then Misskey's setup page; no loop |
+| Create the admin, finish the wizard ("开始": Misskey's own full reload) | timeline after ~3.5 s, no starting page |
+| Post a note | shown in the timeline |
+| `location.reload()` | backend restarted (journal: SIGTERM, stopped, started); Misskey back in 4.5–6 s, note still there, no starting page |
+| Second window (`open('misskey', null, { newWindow: true })` from the desktop: instance 2, its own sandbox) | its backend reused the first one's services through `<dataDir>/run/`; a note posted in window 1 appeared in window 2 without reload |
+| Close the first window (the owner) | window 2's backend took the services over in 0.45 s, no restart, no "disconnected" panel; a new note posts |
+| Quit all, reopen | no misskey postgres/valkey left; reopened in ~4 s with every note |
+| Journal (misskey lines since the fix) | no `unhandled`, `uncaught`, `Error:` or PostgreSQL `ERROR:` |
+
+![setup page after the first start](quality-evidence/guest-1-setup.png)
+![timeline after the wizard's reload](quality-evidence/guest-2-timeline.png)
+![two windows, live update](quality-evidence/guest-3-two-windows.png)
+![window 2 after the first window closed](quality-evidence/guest-4-after-takeover.png)
+
 ## Not done
 
-- **Dopame OS VM**: the image downloaded, but `acdev vm start` fails here (no permission on `/dev/vhost-vsock`; it
-  needs the user to grant it). Not attempted further; the guest checks (`ldd --version`, PostgreSQL/Valkey running in
-  the guest, the package opening there) are left to the coordinator.
+- **Dopame OS VM, automated:** the guest checks above were driven by hand (acdev commands), not by `acdev test`.
 - Large or non-image uploads (Review Focus) were not tested here; Misskey stores any file type as a drive file and its
   size limit is the role's drive capacity.

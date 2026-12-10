@@ -1,6 +1,10 @@
 // Thin backend: starts the bundled PostgreSQL and Valkey on unix sockets, writes Misskey's configuration into the data
 // directory, runs the database migrations, then runs upstream Misskey's own (rolldown-built) server in this process,
 // from the shipped upstream/ directory. Single process: HTTP, streaming, job queue and daemons together.
+//
+// The runtime's socket belongs to the front door (backend/front-door.ts) for the whole life of the process: Misskey
+// listens on a private socket ($ACDE_APP_SOCKETS/mk-<pid>.sock), the starting page on another (st-<pid>.sock), and
+// the front door holds each connection until Misskey listens (on Dopame OS every page reload restarts the backend).
 import http from 'node:http';
 import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,6 +14,7 @@ import { shouldExitOnError } from './backend/fatal';
 import { importAtRuntime, runMigrations } from './backend/migrate';
 import { dataDir, pgBinDir, upstreamRoot, valkeyBin } from './backend/paths';
 import { startServices, type Services } from './backend/services';
+import { frontDoor, type FrontDoor } from './backend/front-door';
 import { closeServer, makeShutdown, type ClosableServer } from './backend/shutdown';
 import { startingServer, startupPhaseDeadline, type StartingServer } from './backend/starting';
 
@@ -26,37 +31,54 @@ const SHUTDOWN_LIMIT_MS = 2700;
 // they run in one transaction, so a backend ended in the middle would roll them all back and begin again on the next
 // start, forever on a machine that needs longer; the starting page shows the phase meanwhile.
 const STARTUP_LIMIT_MS = Number(process.env.MISSKEY_STARTUP_LIMIT_MS ?? 120_000);
+// How long the front door holds a connection for Misskey before it shows the starting page instead: a warm start (a
+// page reload on Dopame OS restarts the backend) takes ~2.5 s in the Dopame OS guest; the first start much longer.
+const HOLD_MS = Number(process.env.MISSKEY_HOLD_MS ?? 8000);
+const MAX_SOCKET_PATH = 107;
+// A reuser taking the services over (watchServices) gives up after this long.
+const TAKEOVER_LIMIT_MS = 20_000;
 
 let services: Services | undefined;
 // The services' start while it runs: a shutdown meanwhile aborts it and waits for it to settle, then stops what it
 // returned (the services run detached; nothing else would stop them).
 let servicesStart: Promise<Services> | undefined;
 const startAbort = new AbortController();
-// The placeholder that answers until Misskey listens (starting.ts).
+// The server on the runtime's socket (front-door.ts), and the starting page behind it (starting.ts).
+let door: FrontDoor | undefined;
 let starting: StartingServer | undefined;
+// Misskey's private socket.
+let misskeyPath = '';
 // The HTTP server Misskey listens with (fastify's), once it called listen().
 let server: (ClosableServer & { listening: boolean }) | undefined;
 
 // Misskey's own Valkey and PostgreSQL clients stay open until the process exits (it offers no way to close them), so
-// once services.stop() has stopped Valkey, its ioredis clients try to reconnect, and ioredis prints each failure to
-// console.error as "[ioredis] Unhandled error event" (they have no error listener). During shutdown that is expected:
-// those lines are counted and summed up in one line instead (the filter stays until the process exits).
-function quietRedisErrors(): () => void {
-	const error = console.error;
-	let dropped = 0;
-	console.error = (...args: unknown[]) => {
-		if (typeof args[0] === 'string' && args[0].startsWith('[ioredis] Unhandled error event')) dropped++;
-		else error(...args);
-	};
+// once Valkey has stopped, its ioredis clients try to reconnect, and ioredis prints each failure to console.error as
+// "[ioredis] Unhandled error event" (they have no error listener). While the services stop (shutdown) or change hands
+// (takeOver) that is expected: those lines are counted and summed up in one line instead. Returns the function that
+// ends the quiet time and prints the sum.
+let quietRedis = 0;
+let droppedRedis = 0;
+const consoleError = console.error;
+console.error = (...args: unknown[]) => {
+	if (quietRedis > 0 && typeof args[0] === 'string' && args[0].startsWith('[ioredis] Unhandled error event')) droppedRedis++;
+	else consoleError(...args);
+};
+function quietRedisErrors(what: string): () => void {
+	quietRedis++;
+	let ended = false;
 	return () => {
-		if (dropped) console.log(`[misskey] shutdown: ${dropped} Valkey reconnect errors while the services stopped`);
+		if (ended) return;
+		ended = true;
+		quietRedis--;
+		if (droppedRedis) console.log(`[misskey] ${what}: ${droppedRedis} Valkey reconnect errors while the services ${what === 'shutdown' ? 'stopped' : 'changed hands'}`);
+		droppedRedis = 0;
 	};
 }
 
 const shutdown = makeShutdown({
 	limitMs: SHUTDOWN_LIMIT_MS,
 	stop: async () => {
-		const summary = quietRedisErrors();
+		const summary = quietRedisErrors('shutdown');
 		try {
 			await stopAll();
 		} finally {
@@ -67,13 +89,51 @@ const shutdown = makeShutdown({
 
 async function stopAll() {
 	startAbort.abort();
-	await starting?.close();
+	// The front door first: no new connections, and the ones still held are ended. Then Misskey finishes what it is
+	// answering (the passed-on connections end with its side).
+	await door?.close();
 	if (server) {
 		const drained = await closeServer(server, DRAIN_MS);
 		if (drained === 'cut') console.log(`[misskey] shutdown: connections still open after ${DRAIN_MS} ms were cut`);
 	}
+	door?.destroyAll();
+	await starting?.close();
 	const started = services ?? await servicesStart?.catch(() => undefined);
 	await started?.stop();
+}
+
+// The services went away without stop(). A reuser whose owner stopped (its window closed or reloaded) takes them over
+// in this process: it becomes the owner (or reuses the next owner's), at the same socket paths in the data directory,
+// and Misskey's clients reconnect; the window keeps its page and its streaming connection. When that fails, or a service
+// of our own exited: nothing can work without them, so exit non-zero, and the runtime starts the backend again.
+function watchServices(current: Services, restart: () => Promise<Services>) {
+	void current.lost.then(async reason => {
+		if (shutdown.started) return;
+		if (current.owner) {
+			console.error(`[misskey] database services lost: ${reason}`);
+			return void shutdown('services lost', 1);
+		}
+		console.log(`[misskey] ${reason}: taking the database services over`);
+		const quiet = quietRedisErrors('takeover');
+		try {
+			const next = await restart();
+			if (next.pgSocketDir !== current.pgSocketDir || next.redisSocket !== current.redisSocket) {
+				await next.stop();
+				throw new Error(`the services moved to ${next.pgSocketDir}`);
+			}
+			if (shutdown.started) return void await next.stop();
+			services = next;
+			console.log(`[misskey] database services taken over (${next.owner ? 'owner' : 'reusing another backend\'s'})`);
+			watchServices(next, restart);
+			// Clients still retrying meanwhile print their last failures a moment later.
+			setTimeout(quiet, 3000).unref();
+		} catch (error) {
+			quiet();
+			if (shutdown.started) return;
+			console.error(`[misskey] database services lost (${reason}) and not taken over: ${(error as Error).message}`);
+			void shutdown('services lost', 1);
+		}
+	});
 }
 
 function onUnhandledRejection(reason: unknown) {
@@ -115,21 +175,20 @@ async function withoutNewListeners<T>(load: () => Promise<T>): Promise<T> {
 	}
 }
 
-// Records the http.Server that calls listen() while `load` runs (Misskey keeps its fastify instance to itself), and
-// gives its clients a local address (client-address.ts).
+// Records the http.Server that calls listen() while `load` runs (Misskey keeps its fastify instance to itself), gives
+// its clients a local address (client-address.ts; its own socket is a unix socket too, without a peer address), and
+// makes it listen on its private socket instead of the port: the front door passes connections on once it listens.
 async function capturingListen<T>(load: () => Promise<T>): Promise<T> {
 	const proto = http.Server.prototype as unknown as { listen: (...args: unknown[]) => unknown };
 	const own = Object.hasOwn(proto, 'listen');
 	const listen = proto.listen;
-	proto.listen = function (this: ClosableServer & { listening: boolean }, ...args: unknown[]) {
+	proto.listen = function (this: ClosableServer & { listening: boolean } & http.Server, ...args: unknown[]) {
 		server = this;
-		markLocalClients(this as unknown as http.Server);
-		// The starting page leaves the socket to Misskey first (fastify waits for the listen callback/event).
-		const placeholder = starting;
-		starting = undefined;
-		if (!placeholder) return listen.apply(this, args);
-		void placeholder.close().then(() => listen.apply(this, args));
-		return this;
+		markLocalClients(this);
+		this.once('listening', () => door?.ready(misskeyPath));
+		const callback = args.filter(arg => typeof arg === 'function');
+		rmSync(misskeyPath, { force: true });
+		return listen.apply(this, [{ path: misskeyPath }, ...callback]);
 	};
 	try {
 		return await load();
@@ -158,9 +217,14 @@ async function main() {
 	const socketDir = process.env.ACDE_APP_SOCKETS;
 	if (!socketDir) throw new Error('ACDE_APP_SOCKETS is not set: run the backend through the acde runtime (acdev dev)');
 	const port = Number(process.env.PORT ?? 3000);
-	// Listen at once: the window gets a "starting" page instead of a failed load while the services start, the
-	// migrations run and Misskey boots.
-	starting = startingServer(s => s.listen(port));
+	misskeyPath = join(socketDir, `mk-${process.pid}.sock`);
+	const startingPath = join(socketDir, `st-${process.pid}.sock`);
+	if (Buffer.byteLength(misskeyPath) > MAX_SOCKET_PATH) throw new Error(`socket path too long for AF_UNIX: ${misskeyPath}`);
+	// Listen at once (the runtime waits only ~10 s for it), and keep the socket: page loads are held until Misskey
+	// listens, or get the starting page once that takes longer than HOLD_MS.
+	rmSync(startingPath, { force: true });
+	starting = startingServer(s => s.listen(startingPath));
+	door = frontDoor({ listen: s => s.listen(port), startingPath, holdMs: HOLD_MS });
 	const deadline = startupPhaseDeadline(STARTUP_LIMIT_MS, phase => {
 		if (shutdown.started || server?.listening) return;
 		console.error(`[misskey] start: ${phase} did not finish within ${STARTUP_LIMIT_MS / 1000} s; exiting so the runtime restarts the backend`);
@@ -169,7 +233,7 @@ async function main() {
 
 	deadline.arm('starting PostgreSQL and Valkey');
 	starting.setPhase('PostgreSQL / Valkey…');
-	servicesStart = startServices({
+	const servicesOptions = {
 		dataDir: dir,
 		socketDir,
 		pgBin: pgBinDir(),
@@ -179,17 +243,11 @@ async function main() {
 		stopTimeoutMs: SERVICES_STOP_MS,
 		log: line => console.log(line),
 		signal: startAbort.signal,
-	});
+	};
+	servicesStart = startServices(servicesOptions);
 	services = await servicesStart;
 	if (shutdown.started) return;
-	// The services went away without stop(): this backend reused another one's that stopped or died, or a service
-	// exited. Nothing can work without them: exit non-zero, and the runtime starts the backend again, which then owns
-	// (and starts) the services itself.
-	void services.lost.then(reason => {
-		if (shutdown.started) return;
-		console.error(`[misskey] database services lost: ${reason}`);
-		void shutdown('services lost', 1);
-	});
+	watchServices(services, () => startServices({ ...servicesOptions, startTimeoutMs: TAKEOVER_LIMIT_MS }));
 
 	const filesDir = join(dir, 'files');
 	mkdirSync(filesDir, { recursive: true });

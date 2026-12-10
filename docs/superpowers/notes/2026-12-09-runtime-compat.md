@@ -69,6 +69,40 @@ first keyframe as `d`; browsers still animate it.
   the next picker beforehand, and the page gets the file as from a real picker (`photo.png`, `image/png`, 176 KB,
   uploaded with the note, served from `$ACDE_APP_DATA/files`).
 
+### 9. Dopame OS: one backend per window, restarted on every full page load (front door, services takeover)
+
+Found on the real Dopame OS guest (`acdev vm`, image dopameos-20261209, acdev 1.2.3-ces.7), never in `acdev dev`/`test`,
+which keep one backend for the whole session. The manifest docs say `backend.lifetime: "app"` is for host sessions
+only: on Dopame OS each window runs in a sandbox of its own (`acdes-run-app::misskey:*.scope`, with its own pid,
+network and `/run` namespaces; the backend is pid 20 in it, `ACDE_APP_SOCKETS` is `/run/acde/acde/2/misskey` in every
+one) with a backend of its own, and every full page load is a `windowclose` + `windowopen`: the runtime SIGTERMs the
+backend, waits for it to exit, and starts a new one (journal: `[misskey#backend] stopped` / `started (pid …)` ~10 ms
+apart).
+
+- **Reload loop.** The old design served the starting page on the runtime's socket until Misskey listened. In the guest:
+  starting page → Misskey answers the probe (warm start ~2.5 s) → `location.reload()` → backend restarted → starting
+  page → … forever. Fix: the front door (`src/backend/front-door.ts`) owns the runtime's socket for the life of the
+  process (raw `net.Server`, bytes piped both ways); Misskey listens on `$ACDE_APP_SOCKETS/mk-<pid>.sock` (the listen
+  call is rewritten in `capturingListen`; acde-listen's preload passes a `{ path }` through unchanged, checked in its
+  source), the starting page on `st-<pid>.sock`. A connection is held until Misskey listens, and goes to the starting
+  page only after `HOLD_MS` (8 s). The runtime does not time out a held page load: the first open (initdb + 351
+  migrations, ~12 s in the guest) waited 9.4 s for its first frame and got the starting page; another agent's probe app
+  saw a request held 65 s answered normally. Measured in the guest: warm start (SIGTERM of the old backend → Misskey
+  listening) 3.5–5 s; the reloaded window shows Misskey directly.
+- **Two postmasters on one cluster.** The owner lock was an abstract Unix socket and the orphan check used `/proc`:
+  neither crosses sandboxes. A second window's backend found no lock and no running postgres, removed the "stale"
+  `postmaster.pid` and started a second postmaster and Valkey on the same files (PostgreSQL ran crash recovery; the
+  first postmaster shut itself down a minute later when it found its pid file replaced). Fix (`services.ts`): the lock
+  is `flock()` on `<dataDir>/services.lock` (bun:ffi), the sockets and the owner channel live in `<dataDir>/run/`, and a
+  postgres/valkey that still answers there but cannot be seen blocks the start instead of being started twice.
+- **Closing the owner's window.** The reuser used to exit (code 1) and be restarted by the runtime; its page lost the
+  streaming connection and Misskey showed its sticky "disconnected from server" panel. Now the reuser takes the services
+  over in-process (same socket paths; Misskey's pg/ioredis clients reconnect): 0.45 s in the guest, no restart, no
+  panel, the next note posts normally.
+- **Not ours:** after each full page load the compositor's first ping to the window goes unanswered ("client … left a
+  ping unanswered for 5s"), and the desktop may show "… 没有响应 / 强制关闭" for a moment. A trivial probe app shows the
+  same after a reload.
+
 ## Upstream bugs
 
 ### 6. File server images from a directory that does not exist (patch 0008)

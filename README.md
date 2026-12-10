@@ -66,7 +66,12 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 
 ### 适配层（`src/`，不是补丁）
 
-- **薄后端入口 `src/server.ts`**：立刻在 `PORT` 上监听一个「Misskey 正在启动」页（`src/backend/starting.ts`，见下）→ 启动随包的
+- **前门**（`src/backend/front-door.ts`）：后端进程一启动就用一个原始的 `net.Server` 占住运行时给的套接字（`PORT`），直到进程退出都不交出去。
+  Misskey 自己监听私有套接字 `$ACDE_APP_SOCKETS/mk-<pid>.sock`（`src/server.ts` 截住它的 `listen()` 改写参数），启动页监听另一个
+  `st-<pid>.sock`。每个进来的连接：Misskey 已在监听就原样双向转发字节（HTTP 和 WebSocket 一样）；还没监听就先挂着（不应答），等 Misskey
+  监听后再转给它；挂满 8 秒（`HOLD_MS`）还没好就转给启动页。启动页自己的轮询（`/api/meta?acde-starting-probe`）不挂，直接给启动页。
+  这样在 Dopame OS 上整页刷新（运行时每次都重启后端，见「已知问题」）只是多等几秒，不会看到启动页、更不会循环刷新。
+- **薄后端入口 `src/server.ts`**：立刻开前门和「Misskey 正在启动」页（`src/backend/starting.ts`，见下）→ 启动随包的
   PostgreSQL 和 Valkey（`src/backend/services.ts`）→ 在数据目录写 `misskey.yml`（`src/backend/config.ts`）→ 设置环境变量
   `MISSKEY_CONFIG_YML`、`MK_DISABLE_CLUSTERING=1`（单进程：HTTP、流式推送、任务队列都在同一进程）、`MISSKEY_FILES_DIR`、
   `TMPDIR`、`NODE_ENV=production` → 在进程内跑数据库迁移（`src/backend/migrate.ts`，用 PostgreSQL advisory lock 防止两个后端同时迁移）
@@ -75,14 +80,15 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 - **生成的配置**：`url: http://acde.local/`（应用页面的来源）、数据库走套接字目录（trust 认证，无密码）、`redis.path` 指向 Valkey 套接字、
   全文搜索用 PostgreSQL 的 `LIKE`（不带 Meilisearch）、`clusterLimit: 1`、关掉按 IP 限流（所有请求都来自本机同一套接字）。每次启动重写，手改会被覆盖。
 - **启动页**（`src/backend/starting.ts`）：运行时只给后端约 10 秒开始监听，Misskey 首次启动（`initdb`、351 个迁移、Nest 启动）本机就要 8～9 秒，
-  负载高时 11.5 秒，窗口会停在「Failed to fetch」。现在后端立刻监听，页面先看到一个中英双语的「正在启动」页（HTTP 503，显示当前步骤），它轮询
-  `/api/meta`，Misskey 应答成功（2xx）后才自己刷新（报错页面不刷新，继续等）；Misskey 调 `listen()` 时这个页先让出同一个套接字。
+  负载高时 11.5 秒，窗口会停在「Failed to fetch」。现在前门立刻监听；页面请求挂满 8 秒还没等到 Misskey 时，看到一个中英双语的「正在启动」页
+  （HTTP 503，显示当前步骤），它轮询 `/api/meta?acde-starting-probe`，Misskey 应答成功（2xx）后才自己刷新（报错页面不刷新，继续等）。
+  启动页的每个应答都带 `Connection: close`，浏览器不会把刷新后的请求塞进通往启动页的旧连接。
   60 秒没有新进展时页面提示「启动比预期慢」，进展恢复后提示消失。启动分阶段计时：启动服务、Misskey 启动到监听，每段各 120 秒，
   超时后端退出（让运行时重启）；数据库迁移不计时：迁移在一个事务里，中途退出会全部回滚，慢的机器上就会一遍遍从头再来。
   启动途中收到关机信号时，已经启动的服务也会停掉。
 - **客户端地址**（`src/backend/client-address.ts`）：经 Unix 套接字来的请求没有远端地址，Misskey 写登录记录（IP 列不能为空）时每次登录都出一条
   未处理的 Promise 拒绝；现在这类请求的地址记为 `127.0.0.1`。
-- **关机**（`src/backend/shutdown.ts`）：收到 SIGTERM / SIGINT 时停止监听，进行中的请求最多等 300 ms，再停 Valkey 和 PostgreSQL（最多 1.4 秒），
+- **关机**（`src/backend/shutdown.ts`）：收到 SIGTERM / SIGINT 时先关前门（不再接新连接，还挂着的连接断掉），再停 Misskey，进行中的请求最多等 300 ms，再停 Valkey 和 PostgreSQL（最多 1.4 秒），
   整个过程不超过 2.7 秒（运行时 3 秒后 SIGKILL）。原项目自己的 SIGTERM / SIGINT 处理（立即退出）被换成这个。Valkey 停下后原项目的
   ioredis 客户端重连失败的日志在关机期间合并成一行。启动前出现未捕获异常就退出（让运行时重启），开始监听后只记日志
   （`src/backend/fatal.ts`），避免触发运行时「一分钟崩溃 4 次就不再重启」。
@@ -107,16 +113,21 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 
 | 服务 | 版本 | 通信方式 | 存在哪 |
 |---|---|---|---|
-| PostgreSQL | 18.7（原项目 `compose_example.yml` 用 18） | AF_UNIX：`$ACDE_APP_SOCKETS/.s.PGSQL.5432`（`listen_addresses=''`，套接字权限 0700），用户和数据库 `misskey` | `<数据目录>/pg` |
-| Valkey | 9.0.8（Redis 协议兼容；原项目用 Redis 7） | AF_UNIX：`$ACDE_APP_SOCKETS/redis.sock`（`--port 0`，权限 700） | `<数据目录>/valkey`（AOF，`appendfsync everysec`） |
+| PostgreSQL | 18.7（原项目 `compose_example.yml` 用 18） | AF_UNIX：`<数据目录>/run/.s.PGSQL.5432`（`listen_addresses=''`，套接字权限 0700），用户和数据库 `misskey` | `<数据目录>/pg` |
+| Valkey | 9.0.8（Redis 协议兼容；原项目用 Redis 7） | AF_UNIX：`<数据目录>/run/redis.sock`（`--port 0`，权限 700） | `<数据目录>/valkey`（AOF，`appendfsync everysec`） |
 
 **现场安装的：** 无。
 
 - 由后端启动，放在自己的进程组里：运行时关窗口时给后端的进程组发 SIGTERM，服务不会被同时杀掉，而是由后端按顺序停（PostgreSQL 用 SIGINT 快速关机，
   Valkey SIGTERM，超时 SIGKILL）。
 - 首次启动在数据目录里 `initdb`（先建在临时目录再改名，中途被杀不会留下半个库）；之后复用。
-- 同一个数据目录只能有一个后端拥有这两个服务：用抽象 Unix 套接字 `\0dopame-services-<数据目录真实路径的 sha256 的前 40 位十六进制>` 当锁，持有者死了内核自动释放。
-  第二个后端拿不到锁时连上第一个，复用它的服务；第一个停了或死了，第二个退出，由运行时重启，成为新的拥有者。
+- 同一个数据目录只能有一个后端拥有这两个服务。Dopame OS 上每个窗口是一个独立的沙箱（自己的进程、网络和 `/run` 命名空间）、有自己的后端，
+  只有数据目录是共用的，所以：锁是对 `<数据目录>/services.lock` 的 `flock()`（经 `bun:ffi` 调 libc；文件锁跨命名空间有效，持有者死了内核自动释放，
+  服务进程不继承它）；套接字放在 `<数据目录>/run/`（各沙箱都看得到）；拿不到锁的后端连 `<数据目录>/run/owner.sock` 问拥有者，复用它的服务。
+  拥有者停了（它的窗口关了或刷新了），复用者在自己进程里接手：拿到锁、在同样的套接字路径上启动服务（约 0.5 秒），Misskey 的数据库和 Valkey
+  客户端自己重连，这个窗口的页面和流式推送连接都不断；接手失败才退出让运行时重启。数据目录路径太长、`run/` 放不下套接字时退回
+  `$ACDE_APP_SOCKETS`（那样只有同一沙箱里的后端能共用）。（在 Node.js 上没有 `bun:ffi`，锁退回原来的抽象 Unix 套接字，只在同一网络命名空间内有效。）
+- 另一个沙箱留下、本后端看不到的 PostgreSQL / Valkey 如果还在应答，就不启动第二份（否则两个 postmaster 会同时写一个库），这次启动报错，由运行时重试。
 - 上一个后端被 SIGKILL（或崩溃）后留下的 PostgreSQL / Valkey，下一次启动时按「可执行文件 + 工作目录在本数据目录」认出来先停掉，
   再清掉过期的 `postmaster.pid`，然后正常启动（`quality/stability.e2e.ts` 测过）。
 
@@ -201,7 +212,8 @@ acdev install                   # 安装（会先再 build 一次）
 不需要先拉子模块：`upstream/` 为空时构建脚本自己取。本机全新克隆、Bun 缓存里已有依赖时 `bun install` 约 2.5～3.5 分钟（Valkey 编译约 1.5 分钟）；
 空缓存还要下载约 1.1 GB。再次 `bun install` 几乎不花时间。开发时用 `acdev dev`。
 
-**第一次打开：** 先看到「Misskey is starting…」页，几秒后（本机约 8 秒）出现 Misskey 的设置页，创建管理员账号。之后启动约 2.5 秒。
+**第一次打开：** 先看到「Misskey is starting…」页，几秒后（本机约 8 秒）出现 Misskey 的设置页，创建管理员账号。之后启动约 2.5 秒
+（Dopame OS 虚拟机里 3.5～5 秒，期间窗口等着，不显示启动页）。
 界面语言跟随系统语言（日语、英语、简体中文之一），否则英语。
 
 **数据放在哪：** 应用数据目录（运行时给的 `$ACDE_APP_DATA`，也是后端的工作目录）：
@@ -212,15 +224,24 @@ valkey/      Valkey 的 AOF（任务队列、缓存、时间线缓存）
 files/       上传的文件和它们的缩略图
 tmp/         临时文件（上传中、图片转换），超过一天的在启动时清掉
 misskey.yml  每次启动重新生成的 Misskey 配置
+run/         PostgreSQL、Valkey 和服务拥有者的套接字（不存数据）
+services.lock  服务拥有者的锁文件（空文件）
 ```
 
-套接字在运行时给的 `$ACDE_APP_SOCKETS` 里，每次启动新建，不存数据。完全退出再打开，以上数据都在（测试见上）。登录状态存在页面的
+前门、Misskey 和启动页的套接字在运行时给的 `$ACDE_APP_SOCKETS` 里，每次启动新建，不存数据。完全退出再打开，以上数据都在（测试见上）。登录状态存在页面的
 本地存储里（Misskey 自己的做法），重启后不用重新登录。
 
 **备份：** 先完全退出应用（确认没有窗口开着），再整个复制数据目录；恢复时在应用关着的情况下把它放回去。PostgreSQL 的文件只有在它停着时
 复制才一致。这个备份 / 恢复流程本身没有测过；Misskey 自带的导出（设置里的 Import and export）也没在本应用里测过。
 
 ## 已知问题
+
+- **Dopame OS 上整页刷新要等几秒：** 在 Dopame OS 上每个窗口有自己的后端，每次整页加载（刷新、Misskey 自己在注册 / 登录 / 退出和部分设置后
+  的刷新）对运行时来说是「关窗口 + 开窗口」：后端被 SIGTERM 再重启，不管 `backend.lifetime` 写的是什么。前门把这次加载挂到新后端的 Misskey
+  监听为止，所以只是等一会儿（虚拟机里 3.5～6 秒：旧后端停 0.3 秒、服务 0.4 秒、Misskey 启动 3～5 秒），不显示启动页。`acdev dev` / `acdev test`
+  在开发机上整个会话只有一个后端，刷新不到 1 秒。
+- **刷新后窗口可能被标成「没有响应」：** Dopame OS 虚拟机里窗口每次整页刷新后，合成器的第一次 ping 没人回，桌面会短暂显示「…没有响应 / 强制关闭」。
+  别的应用（一个只有几行的测试应用）刷新后也一样，是运行时的问题，页面本身一直能用。
 
 - **没有联邦：** 实例地址是 `http://acde.local/`（应用页面的来源），别的服务器访问不到，所以不能和其他 Misskey / Mastodon 等实例互通，
   别的实例的用户关注不了这里的账号。查找、关注远程用户也没测过。只是一个本机的单实例。
@@ -238,7 +259,8 @@ misskey.yml  每次启动重新生成的 Misskey 配置
 - **菜单的子菜单预测：** 见补丁 `0010`，往子菜单斜着移动鼠标时可能先悬停到途中的选项。
 - **多个窗口共用页面存储：** 第二个窗口可以登录另一个账号（测试就这样用），但下次启动时恢复的是最后写入存储的那个账号。
 - **后端被 SIGKILL 后服务还在跑：** PostgreSQL / Valkey 在自己的进程组里，后端被强杀（例如关机超过 3 秒）时它们留下来，直到下次打开应用时
-  才被停掉（数据完好，`quality/stability.e2e.ts` 测过）。这期间它们的套接字目录已被运行时删掉，别的程序也连不上它们。
+  才被停掉（数据完好，`quality/stability.e2e.ts` 测过）。在 Dopame OS 上，它们留在原来窗口的沙箱里，那个窗口关掉时随沙箱一起结束；
+  在那之前别的窗口的后端看得到它们的套接字还在应答，不会再启动第二份，启动失败由运行时重试。
 - **日志里的无害警告：** Valkey 的 `WARNING Memory overcommit must be enabled!`（取决于主机的 sysctl），启动时 `pg` 的一条 `DeprecationWarning`。
 - **小瑕疵：** 发帖框的附件列表把类型显示成「image/」（后面的「png」没画出来），没查到原因。
 - **包较大：** `.acde/` 约 200 MB，其中 PostgreSQL 60 MB、表情图片 45 MB、sharp 的 libvips 18 MB。
@@ -246,10 +268,10 @@ misskey.yml  每次启动重新生成的 Misskey 配置
   Unix 套接字、不用 TLS。
 - **glibc：** `valkey-server` 在构建机上编译，要求的 glibc 不低于构建机提供的符号版本（本机构建的要求 `GLIBC_2.38`；CI 在 ubuntu-24.04 上，glibc 2.39）；
   PostgreSQL 预编译包要求 `GLIBC_2.27`。glibc 比构建机旧的系统上 Valkey 可能启动不了。
-- **只在无头环境验证过：** 本机没有 Dopame 桌面和 Dopame OS，所有测试（端到端、稳定性、全新克隆构建后 `acdev install` 再打开）都在 acdev 的
-  无头会话里跑（acdev 1.2.3，页面运行时 `acde/1.1.1`；以及 acdev 1.2.3-ces.7），没有在显示器上的窗口里跑过。
-- **还没在真实的 Dopame OS 虚拟机里跑过：** 开发机上虚拟机起不来（没有 `/dev/vhost-vsock` 权限）。随包的 Valkey 要求 glibc ≥ 2.38
-  （在 Ubuntu 24.04 / glibc 2.39 上构建）。只在本机用 `acdev dev` 和 `acdev install` 测过。
+- **自动测试只在无头环境：** 端到端、稳定性、全新克隆构建后 `acdev install` 再打开都在 acdev 的无头会话里跑（acdev 1.2.3，页面运行时 `acde/1.1.1`；
+  以及 acdev 1.2.3-ces.7）。Dopame OS 虚拟机（`acdev vm`，镜像 dopameos-20261209）里是手动验证的：第一次打开、创建管理员、发帖、刷新、
+  两个窗口、关掉第一个窗口、全部退出再打开（`docs/superpowers/notes/quality-evidence.md` 的「Dopame OS guest」）。随包的 Valkey 要求
+  glibc ≥ 2.38（在 Ubuntu 24.04 / glibc 2.39 上构建）。
 
 ## 许可证
 
@@ -279,7 +301,7 @@ scripts/upstream-commit    原项目固定的提交号（没有子模块时按�
 scripts/test-build.sh      从提交的 HEAD 全新克隆，跑两遍 bun install，检查构建结果，再 acdev build
 scripts/quality-check.sh   稳定性检查：端到端测试连跑两遍并查日志，数据保留、关窗口、SIGKILL 后恢复
 src/server.ts              薄后端入口
-src/backend/               服务、配置、迁移、启动页、客户端地址、关机
+src/backend/               前门、服务、配置、迁移、启动页、客户端地址、关机
 test/                      单元测试（bun test）
 e2e/                       核心功能的端到端测试（acdev test）
 quality/                   稳定性检查和已安装包的测试（scripts/quality-check.sh 运行）

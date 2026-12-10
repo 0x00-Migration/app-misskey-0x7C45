@@ -18,8 +18,9 @@
   // backend; a path that is no file here goes to the backend.
   "public": "vendor/public",
   // lifetime "app": one backend for all windows, kept across page reloads (the default, "window", restarts it on
-  // every reload; Misskey with its database takes seconds to start). Only a speed-up: sessions that ignore it restart
-  // the backend per reload, and src/backend/shutdown.ts makes that SIGTERM clean.
+  // every reload; Misskey with its database takes seconds to start). Only a speed-up, for host sessions (acdev dev /
+  // test): on Dopame OS each window has its own backend, restarted on every full page load; the front door
+  // (src/backend/front-door.ts) holds the page load until the new backend's Misskey listens.
   // files: what upstream's built server reads at run time (rootDir = upstream/, found by walking up to packages/),
   // PostgreSQL and Valkey. Sizes: docs/superpowers/notes/2026-12-09-package.md.
   "backend": {

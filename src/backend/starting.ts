@@ -1,15 +1,16 @@
-// A placeholder server for the seconds before Misskey listens. The runtime opens the window as soon as the backend
-// starts and waits only about 10 s for it to listen; Misskey's first start (initdb, 351 migrations, Nest boot) takes
-// 8–9 s on a fast machine and more on a slower one, after which the window showed "http://acde.local/: Failed to
-// fetch" and stayed there. So the backend listens at once with this server: pages get a small "starting" page that
-// shows what the backend is doing and reloads itself once Misskey answers, API calls a 503 with that phase, WebSocket
-// upgrades are refused; once Misskey is ready to listen, this server closes and Misskey takes the same socket.
+// The starting page, for a backend whose Misskey is not listening yet when a page load has waited long enough (the
+// first start: initdb and 351 migrations; a slow machine). It listens on a private socket; the front door
+// (front-door.ts) sends it a connection when the hold for Misskey runs out, and the page's own probe at once. Pages get
+// a small "starting" page that shows what the backend is doing and reloads itself once Misskey answers, API calls a 503
+// with that phase, WebSocket upgrades are refused. Every answer closes its connection, so the browser opens a new one
+// (which the front door then passes to Misskey) instead of reusing this one.
 //
 // The page never waits silently: when the phase has not changed for NO_PROGRESS_MS, or the backend cannot be reached
 // (it exited; the runtime restarts it), it says so (and takes the notice back once a new phase shows). src/server.ts
 // also gives the start deadlines (startupPhaseDeadline), except for the database migrations.
 import http from 'node:http';
 import type { Socket } from 'node:net';
+import { PROBE_QUERY } from './front-door';
 
 export const STARTING_MARKER = 'acde-misskey-starting';
 // The page shows its "taking longer than expected" notice after this long without a new phase.
@@ -51,7 +52,7 @@ p{margin:0 0 4px;opacity:.75}
   }
   (function poll() {
     setTimeout(function () {
-      fetch('/api/meta', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', cache: 'no-store' })
+      fetch('/api/meta?${PROBE_QUERY}', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', cache: 'no-store' })
         .then(function (r) {
           if (r.status >= 200 && r.status < 400) return location.reload();
           if (r.status !== 503) { show(phase); return poll(); }
@@ -73,8 +74,7 @@ export interface StartingServer {
 	close(): Promise<void>;
 }
 
-// Serves the starting page; `listen` gets the server (src/server.ts: server.listen(PORT), which the runtime's preload
-// turns into its unix socket).
+// Serves the starting page; `listen` gets the server (src/server.ts: server.listen(<private socket path>)).
 export function startingServer(listen: (server: http.Server) => void): StartingServer {
 	const sockets = new Set<Socket>();
 	let phase = '';
@@ -82,10 +82,10 @@ export function startingServer(listen: (server: http.Server) => void): StartingS
 	const server = http.createServer((req, res) => {
 		const wantsPage = req.method === 'GET' && !req.url?.startsWith('/api/') && /text\/html|\*\/\*/.test(req.headers.accept ?? '*/*');
 		if (wantsPage) {
-			res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'retry-after': '1' });
+			res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'retry-after': '1', connection: 'close' });
 			res.end(STARTING_HTML);
 		} else {
-			res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '1' });
+			res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '1', connection: 'close' });
 			res.end(JSON.stringify({ error: { message: 'Misskey is starting', code: 'STARTING', phase } }));
 		}
 	});

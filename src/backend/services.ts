@@ -4,26 +4,34 @@
 //   <dataDir>/pg/       PostgreSQL cluster (initdb on the first start, into pg.init-<pid>/ then renamed, so a crash
 //                       during initdb never leaves a half-made cluster behind)
 //   <dataDir>/valkey/   Valkey's working directory (append-only file in appendonlydir/)
-// Sockets: <socketDir>/.s.PGSQL.5432 (postgres -k <socketDir>, listen_addresses='') and <socketDir>/redis.sock
-// (valkey --port 0). Nothing listens on TCP.
+//   <dataDir>/run/      sockets: .s.PGSQL.5432 (postgres -k, listen_addresses=''), redis.sock (valkey --port 0) and
+//                       owner.sock (see below). Nothing listens on TCP.
+//   <dataDir>/services.lock  the owner lock (flock)
+// The sockets are in the data directory, not in the runtime's socket directory: on Dopame OS each window of an app runs
+// in a sandbox of its own (own process, network and /run namespaces) with a backend of its own, and only the data
+// directory is shared between them. A data directory whose run/ path is too long for AF_UNIX falls back to `socketDir`
+// (then only backends of one sandbox share the services).
 //
-// One data directory, one set of services. Desktop sessions may run several backends of one app at once (one per
-// window, or two sessions of the same user), and two postmasters must never share a cluster. So:
-//   - The backend that owns the services listens on an abstract Unix socket named after the data directory's real path
-//     (`\0dopame-services-<sha256>`). Binding it is the lock: the kernel lets only one process hold the name, and
-//     releases it the moment that process dies, SIGKILL included, so there is no stale lock file to clean up.
-//   - A backend that finds the name taken connects to it and reuses the owner's services: the owner answers with its
-//     socket paths once they are ready (a reuser arriving during startup waits for that). The reuser keeps the
-//     connection open; when it closes (the owner stopped or died) the reuser's `lost` promise resolves. The services
-//     are not usable without their owner (the runtime removes its socket directory when it stops), so a reuser whose
-//     services are lost should exit and let the runtime start it again: it then becomes the owner.
+// One data directory, one set of services. Desktop sessions run several backends of one app at once (one per window,
+// or two sessions of the same user), and two postmasters must never share a cluster. So:
+//   - The backend that owns the services holds an exclusive flock() on <dataDir>/services.lock (through bun:ffi; the
+//     lock is a property of the file, so it holds across those namespaces). The kernel releases it the moment that
+//     process dies, SIGKILL included, so there is no stale lock to clean up; the services do not inherit it. (On
+//     Node.js, without bun:ffi, an abstract Unix socket named after the data directory is the lock instead: it holds
+//     within one network namespace only.)
+//   - A backend that finds the lock taken connects to the owner's run/owner.sock and reuses the owner's services: the
+//     owner answers with its socket paths once they are ready (a reuser arriving during startup waits for that). The
+//     reuser keeps the connection open; when it closes (the owner stopped or died) the reuser's `lost` promise
+//     resolves. A reuser whose services are lost should exit and let the runtime start it again: it then becomes the
+//     owner.
 //   - A reuser's stop() only drops its connection. The owner's stop() stops the services, even if reusers are still
 //     connected (they get `lost`).
 //   - A new owner first ends what a dead owner left behind: any process whose executable is postgres or valkey-server
 //     and whose working directory is this data directory's pg/ or valkey/ (both programs chdir there) gets SIGINT
 //     (postmaster: fast shutdown) or SIGTERM (valkey), then SIGKILL; then a postmaster.pid still present is stale and
-//     removed (it may name a pid that now belongs to an unrelated process, which postgres itself would refuse).
-//   Assumes all backends of one data directory share a network namespace (abstract sockets are per namespace).
+//     removed (it may name a pid that now belongs to an unrelated process, which postgres itself would refuse), unless
+//     a postmaster still answers on the socket: one left in another sandbox, out of reach (the start then fails and is
+//     tried again by the runtime; that sandbox's end stops it).
 //
 // Stopping: SIGINT to postgres (SIGTERM would be a smart shutdown that waits for clients), SIGTERM to valkey (fsyncs
 // the append-only file and exits), in parallel; SIGKILL after stopTimeoutMs (default 1 s); stop() takes at most
@@ -39,7 +47,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-	chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, unlinkSync,
+	chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync,
+	rmSync, unlinkSync,
 } from 'node:fs';
 import { createConnection, createServer, type Server, type Socket } from 'node:net';
 import { basename, dirname, join } from 'node:path';
@@ -78,6 +87,8 @@ export interface Services {
 export const PG_PORT = 5432 as const;
 const PG_SOCKET = `.s.PGSQL.${PG_PORT}`;
 const REDIS_SOCKET = 'redis.sock';
+const OWNER_SOCKET = 'owner.sock';
+const LOCK_FILE = 'services.lock';
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -307,8 +318,23 @@ async function waitGone(pids: number[], timeoutMs: number): Promise<number[]> {
 	return left;
 }
 
+// Whether something accepts connections on the unix socket at `path`.
+function answers(path: string, timeoutMs = 1000): Promise<boolean> {
+	return new Promise(resolve => {
+		const socket = createConnection(path);
+		const done = (yes: boolean) => {
+			clearTimeout(timer);
+			socket.destroy();
+			resolve(yes);
+		};
+		const timer = setTimeout(() => done(false), timeoutMs);
+		socket.once('connect', () => done(true));
+		socket.once('error', () => done(false));
+	});
+}
+
 // Ends what a dead owner left running on this data directory, and removes a stale postmaster.pid.
-async function endOrphans(pgDir: string, valkeyDir: string, log: (line: string) => void) {
+async function endOrphans(pgDir: string, valkeyDir: string, sockDir: string, log: (line: string) => void) {
 	const postgres = processesIn(pgDir, 'postgres');
 	const valkey = processesIn(valkeyDir, 'valkey-server');
 	if (postgres.length || valkey.length) {
@@ -329,6 +355,13 @@ async function endOrphans(pgDir: string, valkeyDir: string, log: (line: string) 
 		for (const pid of left) if (still.has(pid)) signal(pid, 'SIGKILL');
 		const stuck = await waitGone(left, 2000);
 		if (stuck.length) throw new Error(`[services] processes ${stuck.join(',')} on ${pgDir} / ${valkeyDir} do not exit`);
+	}
+	// Services this process cannot see (another sandbox's) but that still answer: starting a second postmaster or
+	// Valkey on the same files would corrupt them.
+	for (const name of [PG_SOCKET, REDIS_SOCKET]) {
+		if (await answers(join(sockDir, name))) {
+			throw new Error(`[services] a service of ${dirname(pgDir)} still answers on ${join(sockDir, name)} but runs out of this backend's reach`);
+		}
 	}
 	// No postgres of ours runs now (and we hold the lock), so a postmaster.pid left behind is stale.
 	if (existsSync(join(pgDir, 'postmaster.pid'))) {
@@ -394,6 +427,68 @@ const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 type Answer = { state: 'ready'; pgSocketDir: string; redisSocket: string; pid: number } | { state: 'stopping' | 'failed'; error?: string };
 
+const LOCK_EX = 2;
+const LOCK_NB = 4;
+type Flock = (fd: number, operation: number) => number;
+let flockFn: Flock | null | undefined;
+
+// libc's flock() through bun:ffi; null where there is none (Node.js).
+async function loadFlock(): Promise<Flock | null> {
+	if (flockFn !== undefined) return flockFn;
+	try {
+		const { dlopen, FFIType } = await import('bun:ffi');
+		const libc = dlopen('libc.so.6', { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } });
+		flockFn = (fd, operation) => libc.symbols.flock(fd, operation) as number;
+	} catch {
+		flockFn = null;
+	}
+	return flockFn;
+}
+
+export interface Lock {
+	// The fallback lock (an abstract socket) is also the owner's channel.
+	server?: Server;
+	release(): void;
+}
+
+// Takes the owner lock of `dataDir`, or null if another backend holds it.
+export async function takeLock(dataDir: string): Promise<Lock | null> {
+	const flock = await loadFlock();
+	if (!flock) {
+		const server = await listen(lockName(dataDir));
+		return server ? { server, release: () => server.close() } : null;
+	}
+	// Opened close-on-exec (as every file Bun and Node.js open): the services do not inherit the lock.
+	const fd = openSync(join(dataDir, LOCK_FILE), 'a', 0o600);
+	if (flock(fd, LOCK_EX | LOCK_NB) === 0) {
+		let held = true;
+		return {
+			release: () => {
+				if (held) closeSync(fd);
+				held = false;
+			},
+		};
+	}
+	closeSync(fd);
+	return null;
+}
+
+// Where the services' sockets go: the data directory's run/ (shared by every sandbox), or `socketDir` when that path
+// is too long for AF_UNIX. The owner's channel goes with them (on run/ only: else the abstract name).
+function socketPlaces(dataDir: string, socketDir: string): { sockDir: string; channel: string } {
+	const runDir = join(dataDir, 'run');
+	const fits = (dir: string) => [PG_SOCKET, REDIS_SOCKET, OWNER_SOCKET].every(n => Buffer.byteLength(join(dir, n)) <= MAX_SOCKET_PATH);
+	if (fits(runDir)) return { sockDir: runDir, channel: join(runDir, OWNER_SOCKET) };
+	for (const socket of [PG_SOCKET, REDIS_SOCKET]) {
+		const path = join(socketDir, socket);
+		const bytes = Buffer.byteLength(path);
+		if (bytes > MAX_SOCKET_PATH) {
+			throw new Error(`[services] socket path ${path} is ${bytes} bytes; AF_UNIX allows ${MAX_SOCKET_PATH}: use a shorter socket directory`);
+		}
+	}
+	return { sockDir: socketDir, channel: lockName(dataDir) };
+}
+
 function listen(name: string): Promise<Server | null> {
 	return new Promise((resolve, reject) => {
 		const server = createServer();
@@ -447,23 +542,16 @@ export async function startServices(opts: ServicesOptions): Promise<Services> {
 	for (const name of [user, ...(database ? [database] : []), ...extensions]) {
 		if (!IDENT.test(name)) throw new Error(`[services] not a plain SQL identifier: ${JSON.stringify(name)}`);
 	}
-	for (const socket of [PG_SOCKET, REDIS_SOCKET]) {
-		const path = join(opts.socketDir, socket);
-		const bytes = Buffer.byteLength(path);
-		if (bytes > MAX_SOCKET_PATH) {
-			throw new Error(`[services] socket path ${path} is ${bytes} bytes; AF_UNIX allows ${MAX_SOCKET_PATH}: use a shorter socket directory`);
-		}
-	}
 	const deadline = Date.now() + (opts.startTimeoutMs ?? 60_000);
 	mkdirSync(opts.dataDir, { recursive: true });
-	const name = lockName(opts.dataDir);
+	const places = socketPlaces(realpathSync(opts.dataDir), opts.socketDir);
 
 	while (true) {
 		checkAborted(opts.signal);
-		const server = await listen(name);
-		if (server) return own(server, opts, log, user, database, extensions, deadline);
-		// Another backend owns the services: wait for its answer (it may still be starting them).
-		const { answer, socket } = await ask(name, Math.max(0, deadline - Date.now()));
+		const lock = await takeLock(opts.dataDir);
+		if (lock) return own(lock, places, opts, log, user, database, extensions, deadline);
+		// Another backend owns the services: wait for its answer (it may still be starting them, or not listen yet).
+		const { answer, socket } = await ask(places.channel, Math.max(0, deadline - Date.now()));
 		let problem = answer && 'error' in answer && answer.error ? answer.error : 'no ready answer';
 		if (answer?.state === 'ready') {
 			try {
@@ -509,19 +597,36 @@ function reuse(answer: Extract<Answer, { state: 'ready' }>, socket: Socket): Ser
 }
 
 async function own(
-	server: Server, opts: ServicesOptions, log: (line: string) => void, user: string, database: string | undefined,
-	extensions: string[], deadline: number,
+	lock: Lock, places: { sockDir: string; channel: string }, opts: ServicesOptions, log: (line: string) => void,
+	user: string, database: string | undefined, extensions: string[], deadline: number,
 ): Promise<Services> {
 	const pgDir = join(opts.dataDir, 'pg');
 	const valkeyDir = join(opts.dataDir, 'valkey');
-	const redisSocket = join(opts.socketDir, REDIS_SOCKET);
+	const { sockDir } = places;
+	const redisSocket = join(sockDir, REDIS_SOCKET);
+	mkdirSync(sockDir, { recursive: true, mode: 0o700 });
+	let server = lock.server;
+	if (!server) {
+		// We hold the lock: an owner.sock still there is a dead owner's.
+		if (!places.channel.startsWith('\0')) rmSync(places.channel, { force: true });
+		server = await listen(places.channel);
+		if (!server) {
+			lock.release();
+			throw new Error(`[services] cannot listen on ${places.channel}`);
+		}
+	}
+	const channel = server;
+	const release = () => {
+		channel.close();
+		lock.release();
+	};
 	let answer: Answer | null = null;
 	const clients = new Set<Socket>();
 	const tell = (socket: Socket) => {
 		if (answer) socket.write(`${JSON.stringify(answer)}\n`);
 		if (answer && answer.state !== 'ready') socket.end();
 	};
-	server.on('connection', socket => {
+	channel.on('connection', socket => {
 		socket.unref();
 		socket.on('error', () => {});
 		socket.on('close', () => clients.delete(socket));
@@ -538,10 +643,9 @@ async function own(
 	let stopping = false;
 	try {
 		if (process.getuid?.() === 0) throw new Error('PostgreSQL does not run as root');
-		mkdirSync(opts.socketDir, { recursive: true, mode: 0o700 });
 		mkdirSync(valkeyDir, { recursive: true, mode: 0o700 });
 		checkAborted(opts.signal);
-		await endOrphans(pgDir, valkeyDir, log);
+		await endOrphans(pgDir, valkeyDir, sockDir, log);
 		await initCluster(opts.pgBin, pgDir, user, log);
 		chmodSync(pgDir, 0o700);
 		checkAborted(opts.signal);
@@ -550,30 +654,30 @@ async function own(
 		// then refuses to start, so a start that ends at once is tried again.
 		for (let attempt = 1; ; attempt++) {
 			postgres = startChild('postgres', join(opts.pgBin, 'postgres'), [
-				'-D', pgDir, '-k', opts.socketDir, '-c', 'listen_addresses=', '-c', 'unix_socket_permissions=0700',
+				'-D', pgDir, '-k', sockDir, '-c', 'listen_addresses=', '-c', 'unix_socket_permissions=0700',
 			], log);
 			try {
-				await until('accepting connections', postgres, deadline, () => pgQuery(opts.socketDir, user, 'postgres', ['SELECT 1'], 2000), opts.signal);
+				await until('accepting connections', postgres, deadline, () => pgQuery(sockDir, user, 'postgres', ['SELECT 1'], 2000), opts.signal);
 				break;
 			} catch (error) {
 				if (postgres.running || attempt >= 3 || Date.now() >= deadline || opts.signal?.aborted) throw error;
 				log(`[services] ${(error as Error).message}; trying again`);
-				await endOrphans(pgDir, valkeyDir, log);
+				await endOrphans(pgDir, valkeyDir, sockDir, log);
 				await sleep(500);
 			}
 		}
 		const pg = postgres;
 		const queries = [];
 		if (database) {
-			const [rows] = await pgQuery(opts.socketDir, user, 'postgres', [`SELECT 1 FROM pg_database WHERE datname = ${quote(database)}`]);
+			const [rows] = await pgQuery(sockDir, user, 'postgres', [`SELECT 1 FROM pg_database WHERE datname = ${quote(database)}`]);
 			if (!rows.length) {
 				log(`[services] creating database ${database}`);
 				queries.push(`CREATE DATABASE "${database}"`);
 			}
 		}
-		if (queries.length) await pgQuery(opts.socketDir, user, 'postgres', queries, 30_000);
+		if (queries.length) await pgQuery(sockDir, user, 'postgres', queries, 30_000);
 		if (extensions.length) {
-			await pgQuery(opts.socketDir, user, database ?? 'postgres',
+			await pgQuery(sockDir, user, database ?? 'postgres',
 				extensions.map(e => `CREATE EXTENSION IF NOT EXISTS "${e}"`), 30_000);
 		}
 
@@ -603,12 +707,12 @@ async function own(
 				});
 			}
 		});
-		announce({ state: 'ready', pgSocketDir: opts.socketDir, redisSocket, pid: process.pid });
-		log(`[services] postgres and valkey ready (${opts.socketDir})`);
+		announce({ state: 'ready', pgSocketDir: sockDir, redisSocket, pid: process.pid });
+		log(`[services] postgres and valkey ready (${sockDir})`);
 
 		let stopped: Promise<void> | undefined;
 		return {
-			pgSocketDir: opts.socketDir,
+			pgSocketDir: sockDir,
 			pgPort: PG_PORT,
 			redisSocket,
 			owner: true,
@@ -618,7 +722,7 @@ async function own(
 				announce({ state: 'stopping' });
 				for (const socket of clients) socket.destroy();
 				await stopChildren([{ child: vk, sig: 'SIGTERM' }, { child: pg, sig: 'SIGINT' }], opts.stopTimeoutMs ?? 1000);
-				server.close();
+				release();
 				log('[services] stopped');
 			})(),
 		};
@@ -627,7 +731,7 @@ async function own(
 		announce({ state: 'failed', error: (error as Error).message });
 		const started = [valkey && { child: valkey, sig: 'SIGTERM' as const }, postgres && { child: postgres, sig: 'SIGINT' as const }];
 		await stopChildren(started.filter(x => !!x), opts.stopTimeoutMs ?? 1000);
-		server.close();
+		release();
 		throw error;
 	}
 }

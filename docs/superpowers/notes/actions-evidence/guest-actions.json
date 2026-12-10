@@ -1,0 +1,776 @@
+{
+ "where": "Dopame OS guest (acdev vm, dopameos-20261209), session vm, 2026-12-10 17:53-18:05 CST; acdev action misskey <action> <json> --session vm; signed in as @agent",
+ "calls": {
+  "g1-get_me": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "description": null,
+     "followersCount": 1,
+     "followingCount": 1,
+     "id": "aukwpu34fgtj0001",
+     "isAdmin": false,
+     "isModerator": false,
+     "name": null,
+     "notesCount": 2,
+     "url": "/@agent",
+     "username": "@agent"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000040",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g2-post": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "createdAt": "2026-12-10T09:53:44.298Z",
+     "cw": null,
+     "files": 0,
+     "id": "auky1rvuizcy0003",
+     "reactions": {},
+     "renoteCount": 0,
+     "repliesCount": 0,
+     "text": "Dopame system agent check 1753: posted through the app action post_note.",
+     "url": "/notes/auky1rvuizcy0003",
+     "user": "@agent",
+     "userName": null,
+     "visibility": "public"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000041",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g3-post-cw": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "createdAt": "2026-12-10T09:53:49.175Z",
+     "cw": "Agent CW check 1753",
+     "files": 0,
+     "id": "auky1vnbizcy0004",
+     "reactions": {},
+     "renoteCount": 0,
+     "repliesCount": 0,
+     "text": "Behind a content warning, followers only (action post_note, 1753).",
+     "url": "/notes/auky1vnbizcy0004",
+     "user": "@agent",
+     "userName": null,
+     "visibility": "followers"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000042",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g4-timeline": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "notes": [
+      {
+       "createdAt": "2026-12-10T09:53:49.175Z",
+       "cw": "Agent CW check 1753",
+       "files": 0,
+       "id": "auky1vnbizcy0004",
+       "reactions": {},
+       "renoteCount": 0,
+       "repliesCount": 0,
+       "text": "Behind a content warning, followers only (action post_note, 1753).",
+       "url": "/notes/auky1vnbizcy0004",
+       "user": "@agent",
+       "userName": null,
+       "visibility": "followers"
+      },
+      {
+       "createdAt": "2026-12-10T09:53:44.298Z",
+       "cw": null,
+       "files": 0,
+       "id": "auky1rvuizcy0003",
+       "reactions": {},
+       "renoteCount": 0,
+       "repliesCount": 0,
+       "text": "Dopame system agent check 1753: posted through the app action post_note.",
+       "url": "/notes/auky1rvuizcy0003",
+       "user": "@agent",
+       "userName": null,
+       "visibility": "public"
+      },
+      {
+       "createdAt": "2026-12-10T09:18:33.532Z",
+       "cw": "Star Hunter bonus check (CW)",
+       "files": 0,
+       "id": "aukwsj7gzjvv0003",
+       "reactions": {},
+       "renoteCount": 0,
+       "repliesCount": 0,
+       "text": "Behind a warning: the system agent can post with a content warning and followers-only visibility.",
+       "url": "/notes/aukwsj7gzjvv0003",
+       "user": "@agent",
+       "userName": null,
+       "visibility": "followers"
+      }
+     ],
+     "timeline": "home"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000043",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g5-local": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "notes": [
+      {
+       "createdAt": "2026-12-10T09:53:44.298Z",
+       "cw": null,
+       "files": 0,
+       "id": "auky1rvuizcy0003",
+       "reactions": {},
+       "renoteCount": 0,
+       "repliesCount": 0,
+       "text": "Dopame system agent check 1753: posted through the app action post_note.",
+       "url": "/notes/auky1rvuizcy0003",
+       "user": "@agent",
+       "userName": null,
+       "visibility": "public"
+      },
+      {
+       "createdAt": "2026-12-10T09:17:06.664Z",
+       "cw": null,
+       "files": 0,
+       "id": "aukwqo6gzjvv0001",
+       "reactions": {
+        "❤": 1
+       },
+       "renoteCount": 0,
+       "repliesCount": 0,
+       "text": "Star Hunter bonus check: this note was posted by the Dopame system agent through the ACTIONS API, not by clicks.",
+       "url": "/notes/aukwqo6gzjvv0001",
+       "user": "@agent",
+       "userName": null,
+       "visibility": "public"
+      },
+      {
+       "createdAt": "2026-12-10T03:50:06.095Z",
+       "cw": null,
+       "files": 0,
+       "id": "aukl24unllc00002",
+       "reactions": {
+        "🎉": 1
+       },
+       "renoteCount": 0,
+       "repliesCount": 0,
+       "text": "Post-crash re-check",
+       "url": "/notes/aukl24unllc00002",
+       "user": "@admin",
+       "userName": null,
+       "visibility": "public"
+      }
+     ],
+     "timeline": "local"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000044",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g6-search-notes": {
+   "answer": {
+    "error": {
+     "code": "unavailable",
+     "message": "this is turned off on this server for the signed-in account's role (note search: the role policy \"Can search notes\"; local, social and global timelines: \"Can view local timeline\" / \"Can view global timeline\"; Control Panel > Roles). Misskey says: Search of notes unavailable. (UNAVAILABLE, HTTP 400)"
+    }
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000045",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g7-notif": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "notifications": [
+      {
+       "createdAt": "2026-12-10T09:23:50.560Z",
+       "id": "aukwzbtsqm9x0004",
+       "type": "achievementEarned"
+      },
+      {
+       "createdAt": "2026-12-10T09:23:50.168Z",
+       "id": "aukwzbiwqm9x0002",
+       "type": "achievementEarned"
+      },
+      {
+       "createdAt": "2026-12-10T09:23:45.374Z",
+       "id": "aukwz7tqmocj0002",
+       "type": "login"
+      },
+      {
+       "createdAt": "2026-12-10T09:22:45.958Z",
+       "id": "aukwxxza1tzp0007",
+       "type": "follow",
+       "user": "@helper"
+      },
+      {
+       "createdAt": "2026-12-10T09:22:15.667Z",
+       "id": "aukwxalv1tzp0004",
+       "note": {
+        "id": "aukwqo6gzjvv0001",
+        "text": "Star Hunter bonus check: this note was posted by the Dopame system agent through the ACTIONS API, not by clicks.",
+        "url": "/notes/aukwqo6gzjvv0001"
+       },
+       "reaction": "❤",
+       "type": "reaction",
+       "user": "@helper"
+      }
+     ]
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000046",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g8-search-users": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "query": "help",
+     "users": [
+      {
+       "id": "aukwvwxgvix40001",
+       "name": null,
+       "url": "/@helper",
+       "username": "@helper"
+      }
+     ]
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000047",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g9-follow": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "changed": true,
+     "following": true,
+     "id": "aukwvwxgvix40001",
+     "name": null,
+     "url": "/@helper",
+     "username": "@helper"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000048",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g10-follow-admin": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "changed": false,
+     "following": true,
+     "id": "aukh2cs0zu0f0001",
+     "name": null,
+     "url": "/@admin",
+     "username": "@admin"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000049",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g11-unfollow-deny": {
+   "answer": {
+    "error": {
+     "code": "denied",
+     "message": "the person said no"
+    }
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000050",
+     "risk_kind": "destructive",
+     "decision": "waiting_human",
+     "rule": "34"
+    }
+   ]
+  },
+  "g12-me-after-deny": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "description": null,
+     "followersCount": 1,
+     "followingCount": 2,
+     "id": "aukwpu34fgtj0001",
+     "isAdmin": false,
+     "isModerator": false,
+     "name": null,
+     "notesCount": 4,
+     "url": "/@agent",
+     "username": "@agent"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000052",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g13-unfollow-allow": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "changed": true,
+     "following": false,
+     "id": "aukwvwxgvix40001",
+     "name": null,
+     "url": "/@helper",
+     "username": "@helper"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000053",
+     "risk_kind": "destructive",
+     "decision": "waiting_human",
+     "rule": "34"
+    }
+   ]
+  },
+  "g14-me-after-allow": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "description": null,
+     "followersCount": 1,
+     "followingCount": 1,
+     "id": "aukwpu34fgtj0001",
+     "isAdmin": false,
+     "isModerator": false,
+     "name": null,
+     "notesCount": 4,
+     "url": "/@agent",
+     "username": "@agent"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000055",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g15-unfollow-again": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "changed": false,
+     "following": false,
+     "id": "aukwvwxgvix40001",
+     "name": null,
+     "url": "/@helper",
+     "username": "@helper"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000056",
+     "risk_kind": "destructive",
+     "decision": "waiting_human",
+     "rule": "34"
+    }
+   ]
+  },
+  "g16-refollow": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "changed": true,
+     "following": true,
+     "id": "aukwvwxgvix40001",
+     "name": null,
+     "url": "/@helper",
+     "username": "@helper"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000058",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g17-react": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "noteId": "auky1rvuizcy0003",
+     "reaction": "👍",
+     "url": "/notes/auky1rvuizcy0003"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000059",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g18-react-same": {
+   "answer": {
+    "error": {
+     "code": "already_reacted",
+     "message": "the signed-in account has already reacted to this note with this reaction (a different reaction would replace it). Misskey says: You are already reacting to that note. (ALREADY_REACTED, HTTP 400)"
+    }
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000060",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g19-react-none": {
+   "answer": {
+    "error": {
+     "code": "not_found",
+     "message": "Misskey says: No such note. (NO_SUCH_NOTE, HTTP 400)"
+    }
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000061",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g20-bad": {
+   "answer": {
+    "error": {
+     "code": "bad_request",
+     "message": "text must not be empty"
+    }
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000062",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g21-bad-limit": {
+   "answer": {
+    "error": {
+     "code": "bad_request",
+     "message": "limit must be a whole number from 1 to 50"
+    }
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000063",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g22-noaction": {
+   "answer": {
+    "error": {
+     "code": "no_action",
+     "message": "misskey declares no action no_such_action"
+    }
+   },
+   "system_agent": []
+  },
+  "g23-not-signed-in": {
+   "answer": {
+    "error": {
+     "code": "not_signed_in",
+     "message": "nobody is signed in to Misskey; sign in (or finish the first-start setup) in the Misskey window first"
+    }
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000064",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g24-me-restored": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "description": null,
+     "followersCount": 1,
+     "followingCount": 2,
+     "id": "aukwpu34fgtj0001",
+     "isAdmin": false,
+     "isModerator": false,
+     "name": null,
+     "notesCount": 4,
+     "url": "/@agent",
+     "username": "@agent"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000065",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g25-cold": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "description": null,
+     "followersCount": 1,
+     "followingCount": 2,
+     "id": "aukwpu34fgtj0001",
+     "isAdmin": false,
+     "isModerator": false,
+     "name": null,
+     "notesCount": 4,
+     "url": "/@agent",
+     "username": "@agent"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000066",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g26-post": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "createdAt": "2026-12-10T10:04:38.101Z",
+     "cw": null,
+     "files": 0,
+     "id": "aukyfsd11kom0002",
+     "reactions": {},
+     "renoteCount": 0,
+     "repliesCount": 0,
+     "text": "Reaction check 1804: the agent reacts to this note through react_to_note.",
+     "url": "/notes/aukyfsd11kom0002",
+     "user": "@agent",
+     "userName": null,
+     "visibility": "public"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000086",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g27-react-add": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "noteId": "aukyfsd11kom0002",
+     "reaction": "👍",
+     "url": "/notes/aukyfsd11kom0002"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000088",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g28-react-replace": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "noteId": "aukyfsd11kom0002",
+     "reaction": "🎉",
+     "url": "/notes/aukyfsd11kom0002"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000091",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g29-react-same": {
+   "answer": {
+    "error": {
+     "code": "already_reacted",
+     "message": "the signed-in account has already reacted to this note with 🎉 (a different reaction would replace it)"
+    }
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000094",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g30-react-heart": {
+   "answer": {
+    "ok": true,
+    "output": {
+     "noteId": "aukyfsd11kom0002",
+     "reaction": "❤️",
+     "url": "/notes/aukyfsd11kom0002"
+    },
+    "untrusted": true
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000096",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g31-react-heart-same": {
+   "answer": {
+    "error": {
+     "code": "already_reacted",
+     "message": "the signed-in account has already reacted to this note with ❤ (a different reaction would replace it)"
+    }
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000097",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  },
+  "g32-react-none": {
+   "answer": {
+    "error": {
+     "code": "not_found",
+     "message": "Misskey says: No such note. (NO_SUCH_NOTE, HTTP 400)"
+    }
+   },
+   "system_agent": [
+    {
+     "audit": "a-2026-12-10-000098",
+     "risk_kind": "risky",
+     "decision": "granted",
+     "rule": "33"
+    }
+   ]
+  }
+ }
+}

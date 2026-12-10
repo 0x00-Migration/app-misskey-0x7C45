@@ -1,0 +1,156 @@
+audit a-2026-12-10-000040
+facts:
+  action: get_me
+  app: misskey
+  app_tier: normal
+  by_person: false
+  requester_admin: true
+  risk_kind: risky
+rules:
+  rule 1: no: the rule is for package.remove, the request is app.operate
+    {"op":"package.remove","when":{"essential":true},"tier":"critical","decide":"deny","reason":"a part of the base system (a dependency of Arch's base package)"}
+  rule 2: no: the rule is for package.remove, the request is app.operate
+    {"op":"package.remove","when":{"packages":{"any_in":"@base"}},"tier":"critical","decide":"deny","reason":"a part of the system itself"}
+  rule 3: no: the rule is for package.install, the request is app.operate
+    {"op":"package.install","when":{"by_person":true,"requester_admin":true},"tier":"low","decide":"auto","reason":"an administrator asked for it themselves"}
+  rule 4: no: the rule is for package.remove, the request is app.operate
+    {"op":"package.remove","when":{"by_person":true,"requester_admin":true},"tier":"low","decide":"auto","reason":"an administrator asked for it themselves"}
+  rule 5: no: the rule is for package.update, the request is app.operate
+    {"op":"package.update","when":{"by_person":true,"requester_admin":true},"tier":"low","decide":"auto","reason":"an administrator asked for it themselves"}
+  rule 6: no: the rule is for package.install, the request is app.operate
+    {"op":"package.install","when":{"by_person":false,"requester_admin":false},"tier":"high","decide":"deny","reason":"an Agent of a user without administrator rights cannot change the system's software"}
+  rule 7: no: the rule is for package.remove, the request is app.operate
+    {"op":"package.remove","when":{"by_person":false,"requester_admin":false},"tier":"high","decide":"deny","reason":"an Agent of a user without administrator rights cannot change the system's software"}
+  rule 8: no: the rule is for package.update, the request is app.operate
+    {"op":"package.update","when":{"by_person":false,"requester_admin":false},"tier":"high","decide":"deny","reason":"an Agent of a user without administrator rights cannot change the system's software"}
+  rule 9: no: the rule is for package.install, the request is app.operate
+    {"op":"package.install","when":{"by_person":true,"requester_admin":false},"tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"click","reason":"a user without administrator rights asked for it themselves"}
+  rule 10: no: the rule is for package.install, the request is app.operate
+    {"op":"package.install","when":{"by_person":false,"requester_admin":true},"tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"deny","reason":"an administrator's Agent asked for it"}
+  rule 11: no: the rule is for package.install, the request is app.operate
+    {"op":"package.install","when":{"source":"official"},"tier":"low","decide":"auto"}
+  rule 12: no: the rule is for package.install, the request is app.operate
+    {"op":"package.install","when":{"source":"third_party"},"tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"deny","reason":"a package from outside the official repositories"}
+  rule 13: no: the rule is for package.remove, the request is app.operate
+    {"op":"package.remove","tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"deny"}
+  rule 14: no: the rule is for package.update, the request is app.operate
+    {"op":"package.update","tier":"none","decide":"auto","reason":"updates come from the repositories already configured"}
+  rule 15: no: the rule is for service.manage, the request is app.operate
+    {"op":"service.manage","when":{"unit":{"in":"@protected_units"}},"tier":"critical","decide":"deny","reason":"the system needs this service"}
+  rule 16: no: the rule is for service.manage, the request is app.operate
+    {"op":"service.manage","when":{"action":"mask"},"tier":"high","decide":"click","reason":"masking a service stops it from ever starting"}
+  rule 17: no: the rule is for service.manage, the request is app.operate
+    {"op":"service.manage","when":{"action":{"in":["set-property","edit"]}},"tier":"high","decide":"deny","reason":"set-property and edit carry the change itself, which this operation does not take"}
+  rule 18: no: the rule is for service.manage, the request is app.operate
+    {"op":"service.manage","when":{"action":"isolate"},"tier":"critical","decide":"click","reason":"isolating a target stops every unit it does not need"}
+  rule 19: no: the rule is for service.manage, the request is app.operate
+    {"op":"service.manage","when":{"action":"kill"},"tier":"high","decide":"click","reason":"killing a service's processes"}
+  rule 20: no: the rule is for service.manage, the request is app.operate
+    {"op":"service.manage","when":{"unit":{"in":"@everyday_units"}},"tier":"low","decide":"auto"}
+  rule 21: no: the rule is for service.manage, the request is app.operate
+    {"op":"service.manage","tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"deny"}
+  rule 22: no: the rule is for user_data.modify, the request is app.operate
+    {"op":"user_data.modify","when":{"kind":"outside"},"tier":"high","decide":"click","remember":{"may":["once","task"],"default":"once"},"reason":"writing outside the work folder"}
+  rule 23: no: the rule is for user_data.modify, the request is app.operate
+    {"op":"user_data.modify","tier":"low","decide":"auto"}
+  rule 24: no: the rule is for publish.git_push, the request is app.operate
+    {"op":"publish.git_push","when":{"force":true},"tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"click"}
+  rule 25: no: the rule is for publish.git_push, the request is app.operate
+    {"op":"publish.git_push","tier":"low","decide":"auto"}
+  rule 26: no: the rule is for publish.package, the request is app.operate
+    {"op":"publish.package","tier":"low","decide":"auto"}
+  rule 27: no: the rule is for publish.send, the request is app.operate
+    {"op":"publish.send","tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"click","remember":{"may":["once","task"],"default":"once","by":["target_host","channel"]}}
+  rule 28: no: the rule is for tool.call, the request is app.operate
+    {"op":"tool.call","tier":"high","decide":"click","remember":{"may":["once","task","scope"],"default":"once","by":["tool"]},"reason":"a tool marked risky"}
+  rule 29: no: the rule is for remote.exec, the request is app.operate
+    {"op":"remote.exec","tier":"high","decide":"click","reason":"a command on another machine"}
+  rule 30: no: the rule is for database.modify, the request is app.operate
+    {"op":"database.modify","when":{"kind":"drop"},"tier":"critical","decide":"click","reason":"dropping a database or a table"}
+  rule 31: no: the rule is for database.modify, the request is app.operate
+    {"op":"database.modify","tier":"high","decide":"click","reason":"deleting rows from a database"}
+  rule 32: no: fact risk_kind is "risky", the rule wants "read_only"
+    {"op":"app.operate","when":{"risk_kind":"read_only"},"tier":"none","decide":"auto","reason":"an operation the app declares read-only"}
+  rule 33: hit: every condition holds: this rule decides
+    {"op":"app.operate","when":{"risk_kind":"risky"},"tier":"low","decide":"auto","reason":"an operation the app declares, kept in the audit without asking"}
+  rule 34: hit: every condition holds, but rule 33 comes first
+    {"op":"app.operate","tier":"high","decide":"click","remember":{"may":["once","task","scope"],"default":"once","by":["app","action"]},"reason":"an operation the app marks destructive"}
+  rule 35: no: the rule is for ime.download, the request is app.operate
+    {"op":"ime.download","tier":"low","decide":"auto","reason":"the input method's data or a model from the manifest, kept in the audit without asking"}
+  rule 36: no: the rule is for credentials.use, the request is app.operate
+    {"op":"credentials.use","tier":"critical","decide":"password","reason":"using a secret needs the person's password every time"}
+  rule 37: no: the rule is for spend.charge, the request is app.operate
+    {"op":"spend.charge","when":{"amount_known":false},"tier":"critical","decide":"password","reason":"the cost is not known beforehand"}
+  rule 38: no: the rule is for spend.charge, the request is app.operate
+    {"op":"spend.charge","when":{"amount":{"range":[0.0,50.0]}},"tier":"critical","decide":"model","model_may":["auto","deny","password"],"fallback":"password"}
+  rule 39: no: the rule is for spend.charge, the request is app.operate
+    {"op":"spend.charge","tier":"critical","decide":"password","reason":"above the amount allowed without asking"}
+  rule 40: no: the rule is for model.endpoint, the request is app.operate
+    {"op":"model.endpoint","when":{"by_person":true},"tier":"low","decide":"auto","reason":"the person chose it themselves"}
+  rule 41: no: the rule is for model.endpoint, the request is app.operate
+    {"op":"model.endpoint","tier":"high","decide":"click","reason":"conversations would go to another place"}
+  rule 42: no: the rule is for exec.user, the request is app.operate
+    {"op":"exec.user","when":{"subject_writable":true},"tier":"high","decide":"click","remember":{"may":["once","task"],"default":"once","by":["program"]},"reason":"a program the subject can change"}
+  rule 43: no: the rule is for exec.user, the request is app.operate
+    {"op":"exec.user","tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"click"}
+  rule 44: no: the rule is for grant.widen, the request is app.operate
+    {"op":"grant.widen","when":{"beyond_user":true},"tier":"critical","decide":"model","model_may":["deny","password"],"fallback":"password"}
+  rule 45: no: the rule is for grant.widen, the request is app.operate
+    {"op":"grant.widen","tier":"critical","decide":"model","model_may":["auto","deny","password"],"fallback":"password"}
+  rule 46: no: the rule is for window.operate, the request is app.operate
+    {"op":"window.operate","when":{"app_tier":"guarded"},"tier":"critical","decide":"deny","reason":"the lock screen and the system confirm page are never operated"}
+  rule 47: no: the rule is for window.operate, the request is app.operate
+    {"op":"window.operate","when":{"action":"topmost"},"tier":"high","decide":"click","remember":{"may":["task"],"default":"task"},"reason":"the Agent keeps a window above every other window: a person says yes once in the task, whatever the app"}
+  rule 48: no: the rule is for window.operate, the request is app.operate
+    {"op":"window.operate","tier":"low","decide":"auto","reason":"the Agent opens, clicks and types in any app without asking: the user decided on 2026-11-25"}
+  rule 49: no: the rule is for user.create, the request is app.operate
+    {"op":"user.create","when":{"admin":true},"tier":"critical","decide":"password","reason":"a new user with administrator rights"}
+  rule 50: no: the rule is for user.create, the request is app.operate
+    {"op":"user.create","tier":"critical","decide":"model","model_may":["auto","deny","password"],"fallback":"password"}
+  rule 51: no: the rule is for user.remove, the request is app.operate
+    {"op":"user.remove","tier":"critical","decide":"password","reason":"removing a user"}
+  rule 52: no: the rule is for user.set_admin, the request is app.operate
+    {"op":"user.set_admin","tier":"critical","decide":"password","reason":"changing who has administrator rights"}
+  rule 53: no: the rule is for user.login_rights, the request is app.operate
+    {"op":"user.login_rights","tier":"critical","decide":"password","reason":"changing whether a user may log in"}
+  rule 54: no: the rule is for time.set, the request is app.operate
+    {"op":"time.set","tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"click"}
+  rule 55: no: the rule is for locale.set, the request is app.operate
+    {"op":"locale.set","tier":"none","decide":"auto"}
+  rule 56: no: the rule is for hostname.set, the request is app.operate
+    {"op":"hostname.set","tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"click"}
+  rule 57: no: the rule is for network.system, the request is app.operate
+    {"op":"network.system","when":{"action":{"in":["networking_off","wifi_off"]}},"tier":"high","decide":"click","reason":"it cuts the device off the network"}
+  rule 58: no: the rule is for network.system, the request is app.operate
+    {"op":"network.system","tier":"low","decide":"auto"}
+  rule 59: no: the rule is for exec.admin, the request is app.operate
+    {"op":"exec.admin","tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"click"}
+  rule 60: no: the rule is for data.other_user, the request is app.operate
+    {"op":"data.other_user","tier":"critical","decide":"password","reason":"another user's files"}
+  rule 61: no: the rule is for data.system_read, the request is app.operate
+    {"op":"data.system_read","when":{"path":{"in":"@secret_files"}},"tier":"critical","decide":"deny","reason":"a secret of the system"}
+  rule 62: no: the rule is for data.system_read, the request is app.operate
+    {"op":"data.system_read","when":{"path":{"under":"/etc/sudoers.d"}},"tier":"critical","decide":"deny","reason":"a secret of the system"}
+  rule 63: no: the rule is for data.system_read, the request is app.operate
+    {"op":"data.system_read","when":{"path":{"under":"/etc/ssl/private"}},"tier":"critical","decide":"deny","reason":"a secret of the system"}
+  rule 64: no: the rule is for data.system_read, the request is app.operate
+    {"op":"data.system_read","when":{"path":{"under":"/etc/NetworkManager/system-connections"}},"tier":"critical","decide":"deny","reason":"saved network passwords"}
+  rule 65: no: the rule is for data.system_read, the request is app.operate
+    {"op":"data.system_read","when":{"path":{"under":"/etc/wpa_supplicant"}},"tier":"critical","decide":"deny","reason":"saved network passwords"}
+  rule 66: no: the rule is for data.system_read, the request is app.operate
+    {"op":"data.system_read","when":{"path":{"under":"/etc"}},"tier":"low","decide":"auto"}
+  rule 67: no: the rule is for data.system_read, the request is app.operate
+    {"op":"data.system_read","when":{"path":{"under":"/var/log"}},"tier":"high","decide":"model","model_may":["auto","deny","click"],"fallback":"click"}
+  rule 68: no: the rule is for data.system_read, the request is app.operate
+    {"op":"data.system_read","tier":"high","decide":"click","remember":{"may":["once","task"],"default":"once","by":["path"]},"reason":"a system file outside the logs"}
+  rule 69: no: the rule is for data.system_write, the request is app.operate
+    {"op":"data.system_write","tier":"critical","decide":"deny","reason":"system files change only through specific operations"}
+  rule 70: no: the rule is for power.session, the request is app.operate
+    {"op":"power.session","when":{"action":"suspend"},"tier":"none","decide":"auto"}
+  rule 71: no: the rule is for power.session, the request is app.operate
+    {"op":"power.session","tier":"high","decide":"click","reason":"the device would turn off or restart and unsaved work would be lost"}
+  rule 72: no: the rule is for publish.remove, the request is app.operate
+    {"op":"publish.remove","tier":"high","decide":"click","reason":"deleting something the user keeps elsewhere cannot be undone from here"}
+  rule 73: no: the rule is for package.refresh, the request is app.operate
+    {"op":"package.refresh","tier":"none","decide":"auto","reason":"it only downloads the package lists of the repositories already configured"}
+action: auto (rule 33)

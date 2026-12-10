@@ -88,11 +88,13 @@ for n in 1 2; do
   dir="$out/pass$n"
   mkdir -p "$dir"
   if MISSKEY_E2E_HOME="$out/home" MISSKEY_E2E_LOGS="$dir/logs" MISSKEY_E2E_EVIDENCE="$dir/evidence" \
-    acdev test e2e/ --timeout 300000 > "$dir/test.log" 2>&1 && all_passed "$dir/test.log"; then
+    acdev test e2e/ --workers 1 --timeout 300000 > "$dir/test.log" 2>&1 && all_passed "$dir/test.log"; then
     pass "pass $n: $(summary "$dir/test.log") ($(($(date +%s) - t0)) s)"
   else
     fail "pass $n: acdev test e2e/ failed: $(summary "$dir/test.log"); see $dir/test.log"
   fi
+  # --workers 1: core.e2e.ts and actions.e2e.ts share $out/home/core, so one file at a time (acdev test runs several at
+  # once by default; two sessions on one data directory, and twice the memory).
   # 6 tests (core.e2e.ts and actions.e2e.ts), one session each, and "data survives a full restart" a second one.
   sessions_ok "$dir/logs" 7 "pass $n"
   scan_logs "$dir/logs" "pass $n"

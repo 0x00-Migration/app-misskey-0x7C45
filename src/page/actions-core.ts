@@ -218,6 +218,17 @@ export function compactNotification(item: unknown): Obj {
 
 // --- running an action -----------------------------------------------------------------------------------------
 
+// Whether two reactions are the same as Misskey stores them: a local custom emoji :name: is :name@.: in a note's
+// myReaction, and a Unicode emoji loses its variation selectors (❤️ = ❤) unless it is a joined sequence.
+export function sameReaction(a: string, b: string): boolean {
+	const norm = (r: string) => {
+		const custom = /^:([^:@\s]+)(?:@\.)?:$/.exec(r);
+		if (custom) return `:${custom[1]}@.:`;
+		return r.includes('\u200d') ? r : r.replace(/\ufe0f/g, '');
+	};
+	return norm(a.trim()) === norm(b.trim());
+}
+
 async function resolveUser(api: Api, ref: UserRef): Promise<Obj> {
 	if (ref.userId) return asObj(await api('users/show', { userId: ref.userId }));
 	return asObj(await api('users/show', { username: ref.username, host: ref.host ?? null }));
@@ -288,6 +299,15 @@ export async function run(name: ActionName, a: Record<string, unknown>, api: Api
 			return { ...compactUser(user), following: false, changed: true };
 		}
 		case 'react_to_note': {
+			// As Misskey's own client does: look at the account's reaction first; the same one again is refused, another
+			// one is taken off before the new one is added. (notes/reactions/create on a note the account has reacted to
+			// would also work, but only after a failed insert: a PostgreSQL ERROR line in the log every time.)
+			const note = asObj(await api('notes/show', { noteId: a.noteId }));
+			const mine = typeof note.myReaction === 'string' ? note.myReaction : null;
+			if (mine !== null && sameReaction(mine, a.reaction as string)) {
+				throw new ActionError('already_reacted', `the signed-in account has already reacted to this note with ${mine} (a different reaction would replace it)`);
+			}
+			if (mine !== null) await api('notes/reactions/delete', { noteId: a.noteId });
 			await api('notes/reactions/create', { noteId: a.noteId, reaction: a.reaction });
 			return { noteId: a.noteId, reaction: a.reaction, url: `/notes/${String(a.noteId)}` };
 		}

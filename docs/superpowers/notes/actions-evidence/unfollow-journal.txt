@@ -1,0 +1,16 @@
+12月 10 17:55:15 acdes[2532]: 3155181.083 I main acde_manager::server::system::power: the system agent is asked for "app.operate" {"app":"misskey","action":"unfollow_user","risk_kind":"destructive"} (operate-48)
+12月 10 17:55:15 acdes[2532]: 3155181.138 I main acde_manager::server::apps::operate: apps.operate op-48: misskey.unfollow_user (destructive) for {"id":"acdev","session":"dev-7","run":"dev-920"}, asked as operate-48
+12月 10 17:55:15 acdes-system-keeper[624]: system_agent::keeper::desk: request operate-48 of user 1000 waits for a person
+12月 10 17:55:15 acdes[2532]: 3155189.787 I main acde_manager::server::system::confirms: the system agent asks the person about operate-48; waiting for the person to open it
+12月 10 17:55:15 acdes-system-agent[789]: system_agent::server: audit id=a-2026-12-10-000050 request=operate-48 uid=1000 op=app.operate verdict=waiting_human by=rule rule=34
+12月 10 17:55:15 acdes-system-agent[789]: system_agent::confirm: request operate-48 of user 1000 (app.operate) waits for a person
+12月 10 17:55:34 acdes[2532]: 3173750.174 I main acde_manager::server::system::power: the system agent answered operate-48 with denied: the person said no
+12月 10 17:55:34 acdes[2532]: 3173750.286 I main acde_manager::server::apps::operate: apps.operate op-48 ended: denied in 18569 ms; caller {"id":"acdev","session":"dev-7","run":"dev-920"}, misskey.unfollow_user (destructive)
+12月 10 17:55:59 acdes[2532]: 3199315.736 I main acde_manager::server::system::power: the system agent is asked for "app.operate" {"app":"misskey","action":"unfollow_user","risk_kind":"destructive"} (operate-50)
+12月 10 17:55:59 acdes[2532]: 3199315.758 I main acde_manager::server::apps::operate: apps.operate op-50: misskey.unfollow_user (destructive) for {"id":"acdev","session":"dev-7","run":"dev-931"}, asked as operate-50
+12月 10 17:55:59 acdes-system-keeper[624]: system_agent::keeper::desk: request operate-50 of user 1000 waits for a person
+12月 10 17:55:59 acdes[2532]: 3199323.562 I main acde_manager::server::system::confirms: the system agent asks the person about operate-50; waiting for the person to open it
+12月 10 17:55:59 acdes-system-agent[789]: system_agent::server: audit id=a-2026-12-10-000053 request=operate-50 uid=1000 op=app.operate verdict=waiting_human by=rule rule=34
+12月 10 17:55:59 acdes-system-agent[789]: system_agent::confirm: request operate-50 of user 1000 (app.operate) waits for a person
+12月 10 17:56:14 acdes[2532]: 3214079.210 I main acde_manager::server::system::power: the system agent answered operate-50 with granted: a person said yes
+12月 10 17:56:15 acdes[2532]: 3214695.513 I main acde_manager::server::apps::operate: apps.operate op-50 ended: ok in 15379 ms; caller {"id":"acdev","session":"dev-7","run":"dev-931"}, misskey.unfollow_user (destructive)

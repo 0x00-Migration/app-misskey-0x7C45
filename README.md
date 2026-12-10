@@ -63,6 +63,8 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 |---|---|---|
 | `0007-setup-without-setup-password` | 首次设置页去掉「Initial password for setup」输入框 | 只有运维在配置里写了 `setupPassword` 才有用；配置由本应用生成，从不写它，填了反而报错 |
 | `0014-accessible-names` | 没有文字（或文字以提示文字开头）的按钮 / 链接用提示文字作 `aria-label`（按 `textContent` 判断，不触发布局）；页头标签页、帖子下方按钮（Reply、Renote、Add reaction、Clip、Menu）、关闭按钮、More!、图片的 Menu / Hide 有名字；`MkInput` / `MkTextarea` 用 `aria-labelledby` 关联标签 | 读屏和按角色、名字操作界面（总管、端到端测试）都要靠这些名字。界面看起来没有变化 |
+| `0018-dopame-actions-script` | 页面外壳（`base.tsx`）在启动加载器后面加一个 `<script type="module" src="/dopame/actions.js">` | 应用自己声明的动作（`acde.config.jsonc` `actions`，见「总管」）由页面侧的小适配模块回答，这就是把该模块（`src/page/actions.ts`，随包发布在 `/dopame/actions.js`）载进每个 Misskey 窗口。模块在 Dopame 运行时之外导入 `acde:actions` 失败即止，不碰 Misskey 客户端本身 |
+| `0019-dialog-input-names` | 对话框（`os.inputText`）里的文本框以对话框标题（或提示文字）作 `aria-label` | 这些输入框没有标签槽，之前读屏只念「文本框」，总管和测试也没法按名字区分它们（如网盘「新建文件夹」对话框的输入框现在叫「新建文件夹」，Dopame OS 虚拟机里看过）。外观不变 |
 
 ### 适配层（`src/`，不是补丁）
 
@@ -88,6 +90,9 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
   启动途中收到关机信号时，已经启动的服务也会停掉。
 - **客户端地址**（`src/backend/client-address.ts`）：经 Unix 套接字来的请求没有远端地址，Misskey 写登录记录（IP 列不能为空）时每次登录都出一条
   未处理的 Promise 拒绝；现在这类请求的地址记为 `127.0.0.1`。
+- **应用动作的页面端**（`src/page/actions-core.ts`、`src/page/actions.ts`，构建为 `/dopame/actions.js`（约 9 KB），补丁 `0018` 和启动页载入）：
+  把声明的 9 个动作（见「总管」）接到 Misskey 自己的网页 API 上，用页面里登录账号的令牌；参数核对、错误码映射和紧凑答案在这里
+  （`test/actions.test.ts` 单测，`e2e/actions.e2e.ts` 端到端）。只在有动作调用时才发请求；在 Dopame 运行时之外 `acde:actions` 导入失败即止，什么也不做。
 - **关机**（`src/backend/shutdown.ts`）：收到 SIGTERM / SIGINT 时先关前门（不再接新连接，还挂着的连接断掉），再停 Misskey，进行中的请求最多等 300 ms，再停 Valkey 和 PostgreSQL（最多 2 秒：1.5 秒后 SIGKILL，再清掉剩下的进程），
   整个过程不超过 2.7 秒（运行时 3 秒后 SIGKILL）。原项目自己的 SIGTERM / SIGINT 处理（立即退出）被换成这个。Valkey 停下后原项目的
   ioredis 客户端重连失败的日志在关机期间合并成一行。启动前出现未捕获异常就退出（让运行时重启），开始监听后只记日志
@@ -154,7 +159,7 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
    （自动测试里第二个账号是用 API 建的，第二个窗口靠改页面本地存储里的账号切换过去，没有走「Add account」菜单。）
    应看到：管理员窗口不用刷新就弹出「followed you」，通知列表里也有。
 
-**自动验证：** `e2e/core.e2e.ts` 有 5 个测试，在真实的页面运行时里操作界面，控件只按角色和名字找：
+**自动验证：** `e2e/` 有 6 个测试，在真实的页面运行时里操作界面，控件只按角色和名字找。前 5 个（`core.e2e.ts`）是核心功能：
 
 | 测试 | 对应 |
 |---|---|
@@ -163,6 +168,7 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 | `timeline updates live in a second window` | 3（另一个账号用 API 建，第二个窗口通过本地存储切到它；页面里留的标记在帖子出现后还在 = 没刷新） |
 | `follow notifies the other account` | 4（第二个账号同样用 API 建、通过本地存储切换，不经「Add account」菜单；关注按钮在界面里点） |
 | `data survives a full restart` | 数据不丢：帖子、图片、关注在完全退出再打开后都在 |
+| `the actions work on the signed-in account and show in the window`（`actions.e2e.ts`） | 把 9 个动作（见「总管」）各按代理的方式调一遍（`acde.action`，与 `acdev action` 同一条路；无头会话里没有系统代理，不经审批），效果在界面里或经 Misskey API 核对：发的帖不刷新就出现、CW 在帖子上、回应挂在帖子上（换一个就替换，相同的 `already_reacted`）、关注关系真的变了；不合法参数 `bad_request`、未知动作 `no_action`、未登录 `not_signed_in`；「Can search notes」打开后搜得到；关掉所有窗口后动作把应用拉起来照样回答 |
 
 运行：
 
@@ -170,14 +176,14 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
 bun install --frozen-lockfile   # 第一次会构建原项目，见「安装与使用」
 bun test                        # 适配层和构建的单元测试（会真的启动随包的 PostgreSQL / Valkey，用临时目录）
 scripts/patches.sh check        # 补丁都已打上 / 能按顺序打上
-acdev test e2e/                 # 核心功能的端到端测试，约 4.5～5 分钟
-scripts/quality-check.sh        # 稳定性检查，约 13～17 分钟（见下）
+acdev test e2e/ --workers 1     # 核心功能 + 动作的端到端测试，一次一个文件（省内存），约 6～7 分钟
+scripts/quality-check.sh        # 稳定性检查，约 15～20 分钟（见下）
 ```
 
 每个端到端测试自己启动应用（带一个空桌面，存储放在测试的临时目录），所以能开第二个窗口，也能整个关掉再打开；原因写在
 `e2e/helpers.ts` 开头。
 
-**稳定性检查：** `scripts/quality-check.sh` 把上面 5 个测试连跑两遍（第二遍用第一遍留下的同一份数据），每遍之后在所有应用会话的
+**稳定性检查：** `scripts/quality-check.sh` 把上面 6 个测试连跑两遍（第二遍用第一遍留下的同一份数据），每遍之后在所有应用会话的
 后端日志里找 `unhandled` / `uncaught` / `Error:` / PostgreSQL 的 `ERROR:`、在页面日志里找未捕获的错误，有就失败，并确认没有 PostgreSQL /
 Valkey 进程留下；再跑 `quality/stability.e2e.ts`：发带图帖子、表情回应、关注、改显示名 → 完全退出 → 再打开，五样都在，PostgreSQL 报告上次是正常关机；
 关掉最后一个窗口后端正常退出，再打开照常；运行中 SIGKILL 后端，下次启动收拾掉留下的服务，数据完好。设了 `MISSKEY_INSTALLED_XDG`
@@ -190,10 +196,44 @@ Valkey 进程留下；再跑 `quality/stability.e2e.ts`：发带图帖子、表�
 
 ## 总管
 
-**总管能操作：** 部分。补丁 `0014` 给原来没有名字的图标按钮和输入框补了名字，端到端测试只靠角色和名字就能走完上面四项核心功能；
-核心流程以外的界面没有逐个检查过，例如对话框里的文本框（`os.inputText`，如 Control Panel > Users > Add a user）还没有名字。
+总管（Dopame 的系统代理）对本应用有两层：**在窗口里按角色和名字操作界面**，和**调用应用声明的动作**。
 
-**总管能调用：** 没有（acdev 的接口还没发布）。
+**总管能操作（界面）：** 核心功能可以。补丁 `0014` 给原来没有名字的图标按钮和输入框补了名字，补丁 `0019` 给对话框里的
+文本框（`os.inputText`）补了名字（Dopame OS 虚拟机里看过：网盘「新建文件夹」对话框的输入框叫「新建文件夹」）；`e2e/core.e2e.ts`
+的 5 个测试只靠角色和名字走完四项核心功能（发帖带图、回复、回应、关注）。核心流程以外的界面没有逐屏检查过（Passkey 登录这类没验过的
+列在「已知问题」）。
+
+**总管能调用（动作）：** 9 个动作，声明在 `acde.config.jsonc` `actions` 里（带输入、输出 schema 和注记），由页面侧的小模块
+（`src/page/actions-core.ts` 校验参数并整理答案、`src/page/actions.ts` 注册与调用，随包发布为 `/dopame/actions.js`，补丁
+`0018` 让每个 Misskey 页面、启动页也载入它）回答。每个动作就是 Misskey 自己网页客户端用的 API（`POST /api/<端点>`），用的是
+**应用页面里登录的账号**的令牌（Misskey 自己存在页面本地存储里的那份，几个窗口共用），没有新开认证路径，能做的不超过这个账号在窗口里
+能做的：没人登录一律 `not_signed_in`；参数不对 `bad_request`（运行时不按 schema 拦，页面自己校验）；Misskey 的错误整理成稳定的错误码
+（`not_found` / `unavailable` / `already_reacted` / `rate_limited` / `misskey_refused` / `misskey_failed` …）并附 Misskey 原话。
+读取类标 `readOnly: true`，`unfollow_user` 标 `destructive: true`，其余（发帖、关注、回应）两样都是 `false`。
+
+| 动作 | 参数（简写） | 作用 |
+|---|---|---|
+| `get_me` | — | 登录的是谁：用户名、显示名、简介、帖子 / 关注者 / 关注数、是否管理员 |
+| `post_note` | `text*`（≤3000）、`visibility`（public/home/followers）、`cw`（≤100）、`localOnly`、`replyId` | 以登录账号发帖；开着的窗口不用刷新就出现 |
+| `get_timeline` | `timeline`（home/local/social/global）、`limit`（1–50） | 读时间线，最新在前；角色策略没开对应时间线是 `unavailable` |
+| `search_notes` | `query*`、`limit` | 按词搜帖。角色策略「Can search notes」默认关（管理员也关），没开就是 `unavailable`；开了才搜得到 |
+| `get_notifications` | `limit` | 列登录账号的最新通知（关注、回应、回复、转帖……）及是谁、哪条帖；动作本身不把通知标成已读 |
+| `search_users` | `query*`、`limit` | 按用户名 / 显示名找人，给 `follow_user` 取名字或 id |
+| `follow_user` | `username` 或 `userId`（二选一） | 关注；锁定账号变关注请求（`requested: true`，只在单元测试里验过）；已关注 `changed: false` |
+| `unfollow_user` | `username` 或 `userId` | 取关；没关注 `changed: false` |
+| `react_to_note` | `noteId*`、`reaction*`（一个 emoji 或 `:自定义:`） | 给帖加回应；一帖一号一个：先看本号已有的回应，相同的报 `already_reacted`，不同的先撤掉再加（和 Misskey 客户端一样） |
+
+**大总管怎么批（Dopame OS 虚拟机里 `acdev explain` 看的）：** 每次调用都有审计记录。不是 `destructive` 的动作按规则 33
+「应用声明的操作，留档不问人」自动放行。标了 `readOnly` 的读取类也一样走这条：acdev 的配置 schema 写明 `readOnly` 只对系统包里的应用算数，
+本应用是第三方包。`unfollow_user` 按规则 34 要**人确认**：系统确认页盖满屏幕，点「拒绝」动作答 `denied`、什么也没变，点「允许」才取关。
+
+**在哪验证的：** ①单元测试 `test/actions.test.ts`（参数校验、每个动作调用的端点与答案、错误码映射、声明与实现一致，随
+`bun test` 跑）；②端到端 `e2e/actions.e2e.ts`（见「核心功能怎么验」，随 `scripts/quality-check.sh` 连跑两遍）；③Dopame OS 虚拟机
+（2026-12-10）：9 个动作逐个调，看系统代理的决定和窗口里的效果：发的帖（含 CW、仅关注者）不刷新就出现、回应挂在帖上且换一个会替换、
+关注数（`get_me`）随关注 / 取关变化、`unfollow_user` 的确认页拒绝和允许各一次、没人登录 `not_signed_in`、坏参数 `bad_request`、
+「Can search notes」没开时 `unavailable`、关掉窗口后调动作把应用拉起来（约 13 秒后答出）；之后 journal 里 misskey 的行没有
+`unhandled` / `uncaught` / `Error:` / PostgreSQL `ERROR:`。记录、截图和 `acdev explain` 输出：
+`docs/superpowers/notes/2026-12-10-actions-evidence.md` 及 `actions-evidence/`。
 
 ## AI 工具
 
@@ -263,6 +303,7 @@ services.lock  服务拥有者的锁文件（空文件）
 - **正则不再保证线性时间：** 见补丁 `0002`。
 - **菜单的子菜单预测：** 见补丁 `0010`，往子菜单斜着移动鼠标时可能先悬停到途中的选项。
 - **多个窗口共用页面存储：** 第二个窗口可以登录另一个账号（测试就这样用），但下次启动时恢复的是最后写入存储的那个账号。
+  应用动作（见「总管」）用的也是存储里最后写入的那个账号，不一定是某个窗口正显示的账号。
 - **后端被 SIGKILL 后服务还在跑：** PostgreSQL / Valkey 在自己的进程组里，后端被强杀（例如关机超过 3 秒）时它们留下来，直到下次打开应用时
   才被停掉（数据完好，`quality/stability.e2e.ts` 测过；那是在开发机上，后端和服务在同一个进程命名空间里）。在 Dopame OS 上，别的窗口的后端看不到
   这些进程，只看到套接字还在应答，于是不启动第二份，等最多 10 秒后这次启动报错，由运行时重启再试。在 Dopame OS 上后端被强杀后由谁停掉这些
@@ -276,8 +317,9 @@ services.lock  服务拥有者的锁文件（空文件）
   PostgreSQL 预编译包要求 `GLIBC_2.27`。glibc 比构建机旧的系统上 Valkey 可能启动不了。
 - **自动测试只在无头环境：** 端到端、稳定性、全新克隆构建后 `acdev install` 再打开都在 acdev 的无头会话里跑（acdev 1.2.3，页面运行时 `acde/1.1.1`；
   以及 acdev 1.2.3-ces.7）。Dopame OS 虚拟机（`acdev vm`，镜像 dopameos-20261209）里是手动验证的：第一次打开、创建管理员、发帖、刷新、
-  两个窗口、关掉第一个窗口、全部退出再打开（`docs/superpowers/notes/quality-evidence.md` 的「Dopame OS guest」）。随包的 Valkey 要求
-  glibc ≥ 2.38（在 Ubuntu 24.04 / glibc 2.39 上构建）。
+  两个窗口、关掉第一个窗口、全部退出再打开（`docs/superpowers/notes/quality-evidence.md` 的「Dopame OS guest」）；2026-12-10 又验了
+  应用动作（9 个动作逐个调、系统代理的决定、`unfollow_user` 的确认页，`docs/superpowers/notes/2026-12-10-actions-evidence.md`）。
+  随包的 Valkey 要求 glibc ≥ 2.38（在 Ubuntu 24.04 / glibc 2.39 上构建）。
 
 ## 许可证
 
@@ -308,8 +350,9 @@ scripts/test-build.sh      从提交的 HEAD 全新克隆，跑两遍 bun instal
 scripts/quality-check.sh   稳定性检查：端到端测试连跑两遍并查日志，数据保留、关窗口、SIGKILL 后恢复
 src/server.ts              薄后端入口
 src/backend/               前门、服务、配置、迁移、启动页、客户端地址、关机
+src/page/                  应用动作的页面端（构建为 /dopame/actions.js）
 test/                      单元测试（bun test）
-e2e/                       核心功能的端到端测试（acdev test）
+e2e/                       核心功能和应用动作的端到端测试（acdev test）
 quality/                   稳定性检查和已安装包的测试（scripts/quality-check.sh 运行）
 docs/superpowers/          计划、实验记录、页面运行时问题的复现、包大小、质量检查证据
 acde.config.jsonc          应用配置

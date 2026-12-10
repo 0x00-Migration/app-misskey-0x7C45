@@ -1,6 +1,7 @@
 // The app actions (acde.config.jsonc "actions", answered by src/page/actions.ts), called as an agent calls them
 // (acde.action, what `acdev action` and the system agent use), each checked by its effect in the window or through
 // Misskey's API. Runs on the shared data directory of e2e/core.e2e.ts (fileHome('core')); names are unique per run.
+// With MISSKEY_E2E_HOME set (scripts/quality-check.sh) the two files share it: run them one at a time (--workers 1).
 import { expect, test } from 'acdev/test';
 import {
   ADMIN, afterReload, api, createUser, ensureAdmin, fileHome, goHome, noteWith, pageErrors, RUN, signedIn, unhandled, withApp,

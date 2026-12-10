@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
 	ACTION_NAMES, ActionError, MAX_LIMIT, MisskeyApiError, TIMELINES, VISIBILITIES, checkReaction, mapApiError, parseUsername,
-	run, validate, type ActionName, type Args,
+	run, sameReaction, validate, type ActionName, type Args,
 } from '../src/page/actions-core';
 
 const ROOT = join(import.meta.dir, '..');
@@ -166,12 +166,36 @@ describe('running', () => {
 	});
 
 	test('react_to_note and search', async () => {
-		const { api, calls } = fakeApi({ 'notes/reactions/create': null, 'users/search': [{ id: 'u2', username: 'carol', host: null, name: 'Carol' }] });
+		const { api, calls } = fakeApi({ 'notes/show': { ...NOTE, myReaction: null }, 'notes/reactions/create': null, 'users/search': [{ id: 'u2', username: 'carol', host: null, name: 'Carol' }] });
 		expect(await run('react_to_note', validate('react_to_note', { noteId: 'n1n1n1n1n1', reaction: '👍' }), api))
 			.toEqual({ noteId: 'n1n1n1n1n1', reaction: '👍', url: '/notes/n1n1n1n1n1' });
+		expect(calls).toEqual([['notes/show', { noteId: 'n1n1n1n1n1' }], ['notes/reactions/create', { noteId: 'n1n1n1n1n1', reaction: '👍' }]]);
 		expect(await run('search_users', validate('search_users', { query: 'car' }), api))
 			.toEqual({ query: 'car', users: [{ id: 'u2', username: '@carol', name: 'Carol', url: '/@carol' }] });
-		expect(calls[1]).toEqual(['users/search', { query: 'car', limit: 10, origin: 'combined' }]);
+		expect(calls[2]).toEqual(['users/search', { query: 'car', limit: 10, origin: 'combined' }]);
+	});
+
+	test('react_to_note never makes Misskey insert a reaction the account already has', async () => {
+		const react = (reaction: string, mine: string | null) => {
+			const fake = fakeApi({ 'notes/show': { ...NOTE, myReaction: mine }, 'notes/reactions/delete': null, 'notes/reactions/create': null });
+			return { fake, done: run('react_to_note', validate('react_to_note', { noteId: 'n1n1n1n1n1', reaction }), fake.api) };
+		};
+		// Another reaction: the old one is taken off first, as Misskey's client does.
+		const other = react('🎉', '👍');
+		expect(await other.done).toEqual({ noteId: 'n1n1n1n1n1', reaction: '🎉', url: '/notes/n1n1n1n1n1' });
+		expect(other.fake.calls.map(c => c[0])).toEqual(['notes/show', 'notes/reactions/delete', 'notes/reactions/create']);
+		// The same one (as Misskey stores it: ❤️ = ❤, :blobcat: = :blobcat@.:): refused, nothing written.
+		for (const [reaction, mine] of [['👍', '👍'], ['❤️', '❤'], [':blobcat:', ':blobcat@.:']]) {
+			const same = react(reaction, mine);
+			await expect(same.done).rejects.toMatchObject({ code: 'already_reacted' });
+			expect(same.fake.calls.map(c => c[0])).toEqual(['notes/show']);
+		}
+		expect(sameReaction('👨\u200d👩\u200d👧', '👨\u200d👩\u200d👧')).toBe(true);
+		expect(sameReaction(':blobcat:', ':blobdog@.:')).toBe(false);
+		// No such note: notes/show answers NO_SUCH_NOTE, nothing else is called.
+		const missing = fakeApi({ 'notes/show': new MisskeyApiError(400, 'NO_SUCH_NOTE', 'No such note.') });
+		await expect(run('react_to_note', validate('react_to_note', { noteId: 'n1n1n1n1n1', reaction: '👍' }), missing.api)).rejects.toBeInstanceOf(MisskeyApiError);
+		expect(missing.calls.map(c => c[0])).toEqual(['notes/show']);
 	});
 
 	test('Misskey errors become stable action error codes', () => {

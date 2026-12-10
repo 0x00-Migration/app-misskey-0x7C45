@@ -293,13 +293,13 @@ describe('services', () => {
 		expect(await valkeyCommand(s.redisSocket, 'GET greeting')).toBe('$5');
 	}, T);
 
-	test('stop is done within 1.5 s even when a service ignores its stop signal', async () => {
+	test('stop is done within 1.6 s even when a service ignores its stop signal', async () => {
 		const e = env();
 		const s = await start(e);
 		for (const pid of valkeyPids(e)) process.kill(pid, 'SIGSTOP'); // SIGTERM stays pending; SIGKILL still works
 		const t0 = performance.now();
 		await s.stop();
-		expect(performance.now() - t0).toBeLessThan(1500);
+		expect(performance.now() - t0).toBeLessThan(1600);
 		expect([...pgPids(e), ...valkeyPids(e)]).toEqual([]);
 	}, T);
 
@@ -378,9 +378,31 @@ describe('services', () => {
 		mkdirSync(join(e.data, 'run'));
 		const foreign = createServer(() => {});
 		await new Promise<void>(r => foreign.listen(join(e.data, 'run', '.s.PGSQL.5432'), r));
+		const t0 = Date.now();
 		await expect(start(e)).rejects.toThrow(/out of this backend's reach/);
+		expect(Date.now() - t0).toBeGreaterThanOrEqual(9000); // waited for them to go first
 		await new Promise(r => foreign.close(r));
 		expect(pgPids(e)).toEqual([]);
+	}, T);
+
+	test('foreign services that go away while the new owner waits: it starts', async () => {
+		const e = env();
+		mkdirSync(join(e.data, 'run'));
+		const foreign = createServer(() => {});
+		await new Promise<void>(r => foreign.listen(join(e.data, 'run', 'redis.sock'), r));
+		setTimeout(() => foreign.close(), 700);
+		const s = await start(e);
+		expect(await valkeyCommand(s.redisSocket, 'PING')).toBe('+PONG');
+	}, T);
+
+	test('stop kills the postmaster\'s children too before the lock goes (a postmaster that ignores SIGINT)', async () => {
+		const e = env();
+		const s = await start(e);
+		const postmaster = Number(readFileSync(join(e.data, 'pg/postmaster.pid'), 'utf8').split('\n')[0]);
+		process.kill(postmaster, 'SIGSTOP');
+		await s.stop();
+		expect([...pgPids(e), ...valkeyPids(e)]).toEqual([]);
+		expect(await takeLock(e.data)).not.toBeNull();
 	}, T);
 
 	test('initdb leftovers of a killed first start are removed', async () => {

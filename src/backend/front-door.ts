@@ -88,7 +88,8 @@ export function frontDoor(options: FrontDoorOptions): FrontDoor {
 		const go = () => {
 			if (done || target === undefined || first === undefined) return;
 			done = true;
-			bridge(client, target, first, open);
+			// Misskey may have started listening since the hold ran out: then it answers, not the starting page.
+			bridge(client, misskey ?? target, first, open);
 		};
 		const decide = (path: string) => {
 			if (target !== undefined) return;

@@ -88,7 +88,7 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
   启动途中收到关机信号时，已经启动的服务也会停掉。
 - **客户端地址**（`src/backend/client-address.ts`）：经 Unix 套接字来的请求没有远端地址，Misskey 写登录记录（IP 列不能为空）时每次登录都出一条
   未处理的 Promise 拒绝；现在这类请求的地址记为 `127.0.0.1`。
-- **关机**（`src/backend/shutdown.ts`）：收到 SIGTERM / SIGINT 时先关前门（不再接新连接，还挂着的连接断掉），再停 Misskey，进行中的请求最多等 300 ms，再停 Valkey 和 PostgreSQL（最多 1.4 秒），
+- **关机**（`src/backend/shutdown.ts`）：收到 SIGTERM / SIGINT 时先关前门（不再接新连接，还挂着的连接断掉），再停 Misskey，进行中的请求最多等 300 ms，再停 Valkey 和 PostgreSQL（最多 2 秒：1.5 秒后 SIGKILL，再清掉剩下的进程），
   整个过程不超过 2.7 秒（运行时 3 秒后 SIGKILL）。原项目自己的 SIGTERM / SIGINT 处理（立即退出）被换成这个。Valkey 停下后原项目的
   ioredis 客户端重连失败的日志在关机期间合并成一行。启动前出现未捕获异常就退出（让运行时重启），开始监听后只记日志
   （`src/backend/fatal.ts`），避免触发运行时「一分钟崩溃 4 次就不再重启」。
@@ -127,7 +127,10 @@ AF_UNIX 套接字，不用另外安装，也不开任何 TCP 端口。原项目�
   拥有者停了（它的窗口关了或刷新了），复用者在自己进程里接手：拿到锁、在同样的套接字路径上启动服务（约 0.5 秒），Misskey 的数据库和 Valkey
   客户端自己重连，这个窗口的页面和流式推送连接都不断；接手失败才退出让运行时重启。数据目录路径太长、`run/` 放不下套接字时退回
   `$ACDE_APP_SOCKETS`（那样只有同一沙箱里的后端能共用）。（在 Node.js 上没有 `bun:ffi`，锁退回原来的抽象 Unix 套接字，只在同一网络命名空间内有效。）
-- 另一个沙箱留下、本后端看不到的 PostgreSQL / Valkey 如果还在应答，就不启动第二份（否则两个 postmaster 会同时写一个库），这次启动报错，由运行时重试。
+- 另一个沙箱留下、本后端看不到的 PostgreSQL / Valkey 如果还在应答，就不启动第二份（否则两个 postmaster 会同时写一个库）：最多等 10 秒让它们停掉，
+  还在就这次启动报错，由运行时重启后端再试。
+- 停服务时（关机，或启动到一半失败），PostgreSQL / Valkey 超时被 SIGKILL 后，本数据目录下还在的 postgres / valkey 进程（包括 postmaster 自己的
+  子进程：它们在各自的会话里，杀 postmaster 不会带走它们）也全部 SIGKILL 并等它们消失，然后才放锁，免得别的沙箱里的下一个拥有者在旧进程还在写库时启动。
 - 上一个后端被 SIGKILL（或崩溃）后留下的 PostgreSQL / Valkey，下一次启动时按「可执行文件 + 工作目录在本数据目录」认出来先停掉，
   再清掉过期的 `postmaster.pid`，然后正常启动（`quality/stability.e2e.ts` 测过）。
 
@@ -259,8 +262,8 @@ services.lock  服务拥有者的锁文件（空文件）
 - **菜单的子菜单预测：** 见补丁 `0010`，往子菜单斜着移动鼠标时可能先悬停到途中的选项。
 - **多个窗口共用页面存储：** 第二个窗口可以登录另一个账号（测试就这样用），但下次启动时恢复的是最后写入存储的那个账号。
 - **后端被 SIGKILL 后服务还在跑：** PostgreSQL / Valkey 在自己的进程组里，后端被强杀（例如关机超过 3 秒）时它们留下来，直到下次打开应用时
-  才被停掉（数据完好，`quality/stability.e2e.ts` 测过）。在 Dopame OS 上，它们留在原来窗口的沙箱里，那个窗口关掉时随沙箱一起结束；
-  在那之前别的窗口的后端看得到它们的套接字还在应答，不会再启动第二份，启动失败由运行时重试。
+  才被停掉（数据完好，`quality/stability.e2e.ts` 测过）。在 Dopame OS 上，同一个窗口（沙箱）里重启的后端会停掉它们；别的窗口的后端看不到这些进程，
+  只看到套接字还在应答，于是不启动第二份，等最多 10 秒后这次启动报错，由运行时重启再试。它们在原窗口关掉后是否随沙箱结束没有验证过。
 - **日志里的无害警告：** Valkey 的 `WARNING Memory overcommit must be enabled!`（取决于主机的 sysctl），启动时 `pg` 的一条 `DeprecationWarning`。
 - **小瑕疵：** 发帖框的附件列表把类型显示成「image/」（后面的「png」没画出来），没查到原因。
 - **包较大：** `.acde/` 约 200 MB，其中 PostgreSQL 60 MB、表情图片 45 MB、sharp 的 libvips 18 MB。

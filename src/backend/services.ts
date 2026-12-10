@@ -22,20 +22,22 @@
 //   - A backend that finds the lock taken connects to the owner's run/owner.sock and reuses the owner's services: the
 //     owner answers with its socket paths once they are ready (a reuser arriving during startup waits for that). The
 //     reuser keeps the connection open; when it closes (the owner stopped or died) the reuser's `lost` promise
-//     resolves. A reuser whose services are lost should exit and let the runtime start it again: it then becomes the
-//     owner.
+//     resolves. A reuser whose services are lost starts them again in the same process (src/server.ts watchServices):
+//     it becomes the owner, at the same socket paths, or reuses the next owner's; only if that fails does it exit and
+//     let the runtime start it again.
 //   - A reuser's stop() only drops its connection. The owner's stop() stops the services, even if reusers are still
 //     connected (they get `lost`).
 //   - A new owner first ends what a dead owner left behind: any process whose executable is postgres or valkey-server
 //     and whose working directory is this data directory's pg/ or valkey/ (both programs chdir there) gets SIGINT
 //     (postmaster: fast shutdown) or SIGTERM (valkey), then SIGKILL; then a postmaster.pid still present is stale and
 //     removed (it may name a pid that now belongs to an unrelated process, which postgres itself would refuse), unless
-//     a postmaster still answers on the socket: one left in another sandbox, out of reach (the start then fails and is
-//     tried again by the runtime; that sandbox's end stops it).
+//     a service still answers on its socket: one left in another sandbox, out of reach. The new owner then waits up to
+//     10 s for it to go, and fails the start if it does not (the runtime starts the backend again).
 //
 // Stopping: SIGINT to postgres (SIGTERM would be a smart shutdown that waits for clients), SIGTERM to valkey (fsyncs
-// the append-only file and exits), in parallel; SIGKILL after stopTimeoutMs (default 1 s); stop() takes at most
-// stopTimeoutMs + 0.4 s and leaves no timers behind.
+// the append-only file and exits), in parallel; SIGKILL after stopTimeoutMs (default 1 s), also to every postgres or
+// valkey process of this data directory still running (the postmaster's children too) before the lock is released;
+// stop() takes at most stopTimeoutMs + 0.5 s and leaves no timers behind.
 //
 // Durability: PostgreSQL commits are fsynced (WAL). Valkey uses appendonly with the default appendfsync everysec: the
 // AOF is written before each reply, so a killed process loses nothing, but a host crash or power loss can lose about
@@ -63,7 +65,7 @@ export interface ServicesOptions {
 	pgExtensions?: string[]; // created in pgDatabase (else in 'postgres') if missing
 	log?: (line: string) => void;
 	startTimeoutMs?: number; // default 60 s (first start includes initdb)
-	stopTimeoutMs?: number; // before SIGKILL; default 1 s (stop() returns within it + 0.4 s)
+	stopTimeoutMs?: number; // before SIGKILL; default 1 s (stop() returns within it + 0.5 s)
 	// Aborted (the backend is shutting down while the services start): startServices stops what it started so far and
 	// rejects. The services run detached, so nothing else would stop them.
 	signal?: AbortSignal;
@@ -89,6 +91,9 @@ const PG_SOCKET = `.s.PGSQL.${PG_PORT}`;
 const REDIS_SOCKET = 'redis.sock';
 const OWNER_SOCKET = 'owner.sock';
 const LOCK_FILE = 'services.lock';
+// How long a new owner waits for services it cannot see (another sandbox's) to stop answering.
+const FOREIGN_WAIT_MS = 10_000;
+const EWOULDBLOCK = 11;
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -277,14 +282,24 @@ function startChild(name: string, file: string, args: string[], log: (line: stri
 	return entry;
 }
 
-// Stops the children: each gets its own stop signal, SIGKILL after timeoutMs; returns within timeoutMs + 400 ms.
-async function stopChildren(children: { child: Child; sig: NodeJS.Signals }[], timeoutMs: number) {
+// Stops the children: each gets its own stop signal, SIGKILL after timeoutMs. Then every process `leftovers` still
+// finds gets SIGKILL too: a postmaster's own children (checkpointer, walwriter, backends) run in sessions of their own,
+// so killing the postmaster leaves them writing the cluster for a moment. They must be gone before the owner lock is
+// released: the next owner may run in another sandbox and could not see them. Returns within timeoutMs + 500 ms.
+async function stopChildren(
+	children: { child: Child; sig: NodeJS.Signals }[], timeoutMs: number, leftovers: () => number[],
+) {
 	const running = children.filter(({ child }) => child.running);
 	for (const { child, sig } of running) child.process.kill(sig);
 	const all = Promise.all(running.map(({ child }) => child.exited));
-	if (await within(all, timeoutMs)) return;
-	for (const { child } of running) if (child.running) child.process.kill('SIGKILL');
-	await within(all, 400);
+	if (!await within(all, timeoutMs)) {
+		for (const { child } of running) if (child.running) child.process.kill('SIGKILL');
+	}
+	const end = Date.now() + 500;
+	const left = leftovers();
+	for (const pid of left) signal(pid, 'SIGKILL');
+	await within(all, Math.max(0, end - Date.now()));
+	await waitGone(left, Math.max(0, end - Date.now()));
 }
 
 // Processes of `exe` whose working directory is `dir`.
@@ -357,17 +372,25 @@ async function endOrphans(pgDir: string, valkeyDir: string, sockDir: string, log
 		if (stuck.length) throw new Error(`[services] processes ${stuck.join(',')} on ${pgDir} / ${valkeyDir} do not exit`);
 	}
 	// Services this process cannot see (another sandbox's) but that still answer: starting a second postmaster or
-	// Valkey on the same files would corrupt them.
-	for (const name of [PG_SOCKET, REDIS_SOCKET]) {
-		if (await answers(join(sockDir, name))) {
-			throw new Error(`[services] a service of ${dirname(pgDir)} still answers on ${join(sockDir, name)} but runs out of this backend's reach`);
+	// Valkey on the same files would corrupt them. Wait for them to go (their own backend may be ending them), at most
+	// FOREIGN_WAIT_MS.
+	const until = Date.now() + FOREIGN_WAIT_MS;
+	for (;;) {
+		const busy: string[] = [];
+		for (const name of [PG_SOCKET, REDIS_SOCKET]) if (await answers(join(sockDir, name))) busy.push(join(sockDir, name));
+		if (!busy.length) break;
+		if (Date.now() >= until) {
+			throw new Error(`[services] services of ${dirname(pgDir)} still answer on ${busy.join(', ')} but run out of this backend's reach`);
 		}
+		await sleep(200);
 	}
-	// No postgres of ours runs now (and we hold the lock), so a postmaster.pid left behind is stale.
+	// No postgres of ours runs now (and we hold the lock), so a postmaster.pid left behind is stale, and so is the
+	// socket's lock file (it names a pid that may belong to an unrelated process by now, which postgres would refuse).
 	if (existsSync(join(pgDir, 'postmaster.pid'))) {
 		log('[services] removing a stale postmaster.pid');
 		unlinkSync(join(pgDir, 'postmaster.pid'));
 	}
+	rmSync(join(sockDir, `${PG_SOCKET}.lock`), { force: true });
 }
 
 function run(file: string, args: string[]): Promise<{ code: number | null; output: string }> {
@@ -429,19 +452,31 @@ type Answer = { state: 'ready'; pgSocketDir: string; redisSocket: string; pid: n
 
 const LOCK_EX = 2;
 const LOCK_NB = 4;
+// flock(); returns 0, or errno.
 type Flock = (fd: number, operation: number) => number;
 let flockFn: Flock | null | undefined;
 
-// libc's flock() through bun:ffi; null where there is none (Node.js).
+// libc's flock() through bun:ffi; null on Node.js (no bun:ffi). On Bun a libc that cannot be loaded is an error, not a
+// reason to fall back to the abstract-socket lock, which does not hold across sandboxes.
 async function loadFlock(): Promise<Flock | null> {
 	if (flockFn !== undefined) return flockFn;
+	if (typeof Bun === 'undefined') return flockFn = null;
+	let ffi: typeof import('bun:ffi');
 	try {
-		const { dlopen, FFIType } = await import('bun:ffi');
-		const libc = dlopen('libc.so.6', { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } });
-		flockFn = (fd, operation) => libc.symbols.flock(fd, operation) as number;
+		ffi = await import('bun:ffi');
 	} catch {
-		flockFn = null;
+		return flockFn = null;
 	}
+	const { dlopen, FFIType, read } = ffi;
+	const libc = dlopen('libc.so.6', {
+		flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+		__errno_location: { args: [], returns: FFIType.ptr },
+	});
+	flockFn = (fd, operation) => {
+		if (libc.symbols.flock(fd, operation) === 0) return 0;
+		const where = libc.symbols.__errno_location();
+		return where ? read.i32(where, 0) : -1;
+	};
 	return flockFn;
 }
 
@@ -460,7 +495,12 @@ export async function takeLock(dataDir: string): Promise<Lock | null> {
 	}
 	// Opened close-on-exec (as every file Bun and Node.js open): the services do not inherit the lock.
 	const fd = openSync(join(dataDir, LOCK_FILE), 'a', 0o600);
-	if (flock(fd, LOCK_EX | LOCK_NB) === 0) {
+	const errno = flock(fd, LOCK_EX | LOCK_NB);
+	if (errno !== 0 && errno !== EWOULDBLOCK) {
+		closeSync(fd);
+		throw new Error(`[services] flock(${join(dataDir, LOCK_FILE)}) failed (errno ${errno})`);
+	}
+	if (errno === 0) {
 		let held = true;
 		return {
 			release: () => {
@@ -616,6 +656,7 @@ async function own(
 		}
 	}
 	const channel = server;
+	const leftovers = () => [...processesIn(pgDir, 'postgres'), ...processesIn(valkeyDir, 'valkey-server')];
 	const release = () => {
 		channel.close();
 		lock.release();
@@ -721,7 +762,7 @@ async function own(
 				stopping = true;
 				announce({ state: 'stopping' });
 				for (const socket of clients) socket.destroy();
-				await stopChildren([{ child: vk, sig: 'SIGTERM' }, { child: pg, sig: 'SIGINT' }], opts.stopTimeoutMs ?? 1000);
+				await stopChildren([{ child: vk, sig: 'SIGTERM' }, { child: pg, sig: 'SIGINT' }], opts.stopTimeoutMs ?? 1000, leftovers);
 				release();
 				log('[services] stopped');
 			})(),
@@ -730,7 +771,7 @@ async function own(
 		stopping = true;
 		announce({ state: 'failed', error: (error as Error).message });
 		const started = [valkey && { child: valkey, sig: 'SIGTERM' as const }, postgres && { child: postgres, sig: 'SIGINT' as const }];
-		await stopChildren(started.filter(x => !!x), opts.stopTimeoutMs ?? 1000);
+		await stopChildren(started.filter(x => !!x), opts.stopTimeoutMs ?? 1000, leftovers);
 		release();
 		throw error;
 	}

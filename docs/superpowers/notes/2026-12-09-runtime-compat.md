@@ -94,7 +94,9 @@ apart).
   `postmaster.pid` and started a second postmaster and Valkey on the same files (PostgreSQL ran crash recovery; the
   first postmaster shut itself down a minute later when it found its pid file replaced). Fix (`services.ts`): the lock
   is `flock()` on `<dataDir>/services.lock` (bun:ffi), the sockets and the owner channel live in `<dataDir>/run/`, and a
-  postgres/valkey that still answers there but cannot be seen blocks the start instead of being started twice.
+  postgres/valkey that still answers there but cannot be seen is waited for (up to 10 s) and otherwise fails the start,
+  instead of being started twice. Stopping kills every postgres/valkey process of the data directory still running
+  after the SIGKILL fallback (the postmaster's children run in sessions of their own) before the lock is released.
 - **Closing the owner's window.** The reuser used to exit (code 1) and be restarted by the runtime; its page lost the
   streaming connection and Misskey showed its sticky "disconnected from server" panel. Now the reuser takes the services
   over in-process (same socket paths; Misskey's pg/ioredis clients reconnect): 0.45 s in the guest, no restart, no

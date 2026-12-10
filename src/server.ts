@@ -19,10 +19,10 @@ import { closeServer, makeShutdown, type ClosableServer } from './backend/shutdo
 import { startingServer, startupPhaseDeadline, type StartingServer } from './backend/starting';
 
 // Requests in flight get this long to finish on shutdown, the services at most SERVICES_STOP_MS before SIGKILL
-// (services.stop() returns within it + 0.4 s); the whole shutdown at most SHUTDOWN_LIMIT_MS (the runtime sends SIGKILL
-// 3 s after SIGTERM).
+// (services.stop() returns within it + 0.5 s: 0.3 + 1.5 + 0.5 = 2.3 s); the whole shutdown at most SHUTDOWN_LIMIT_MS
+// (the runtime sends SIGKILL 3 s after SIGTERM).
 const DRAIN_MS = 300;
-const SERVICES_STOP_MS = 1000;
+const SERVICES_STOP_MS = 1500;
 const SHUTDOWN_LIMIT_MS = 2700;
 // Each phase of the start but the migrations must finish within this long (the whole first start: 8–12 s here): the
 // services' start, then Misskey's boot until it listens, each with a fresh limit. A phase that hangs (a service that
@@ -116,7 +116,10 @@ function watchServices(current: Services, restart: () => Promise<Services>) {
 		console.log(`[misskey] ${reason}: taking the database services over`);
 		const quiet = quietRedisErrors('takeover');
 		try {
-			const next = await restart();
+			// Kept where stopAll() finds it: a shutdown meanwhile aborts this start and stops what it returned.
+			services = undefined;
+			servicesStart = restart();
+			const next = await servicesStart;
 			if (next.pgSocketDir !== current.pgSocketDir || next.redisSocket !== current.redisSocket) {
 				await next.stop();
 				throw new Error(`the services moved to ${next.pgSocketDir}`);
